@@ -1,0 +1,9 @@
+{
+  "risk_free_rate": 0.155,
+  "equity_risk_premium": 0.065,
+  "country_risk_premium": 0.04,
+  "default_terminal_growth": 0.025,
+  "as_of_date": "2026-11-15",
+  "source": "SBP Policy Rate Nov 2026 (settings default)",
+  "notes": "Risk-free rate = SBP overnight repo rate proxy. ERP = Pakistan equity risk premium over risk-free rate. CRP = Country risk premium (Damodaran methodology for Pakistan)."
+}

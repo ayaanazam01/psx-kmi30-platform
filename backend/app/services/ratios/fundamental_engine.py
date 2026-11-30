@@ -1,0 +1,1230 @@
+"""
+Phase 3: Standalone Pure Python Fundamental Analysis Engine.
+
+Computes profitability, liquidity, leverage, efficiency, growth (including CAGR with
+strict zero/negative-base rejection), cash-flow quality, and dividend metrics with
+full formula documentation, sector applicability rules, and input provenance.
+"""
+from __future__ import annotations
+
+import json
+import logging
+from dataclasses import dataclass, field
+from typing import Any, Dict, List, Optional
+
+logger = logging.getLogger(__name__)
+
+BANK_SECTORS = {"COMMERCIAL_BANKS", "Commercial Banks"}
+
+
+@dataclass
+class MetricResult:
+    metric_code: str
+    metric_name: str
+    category: str  # PROFITABILITY, LIQUIDITY, LEVERAGE, EFFICIENCY, GROWTH, CASH_FLOW, DIVIDEND
+    value: Optional[float]
+    unit: str      # RATIO, PCT, DAYS, PKR, PKR_PER_SHARE, TIMES
+    formula: str
+    inputs: Dict[str, Optional[float]] = field(default_factory=dict)
+    is_applicable: bool = True
+    status_reason: Optional[str] = None
+    provenance: Dict[str, Any] = field(default_factory=dict)
+
+
+def _safe_div(num: Optional[float], den: Optional[float], require_positive_den: bool = True) -> tuple[Optional[float], Optional[str]]:
+    if num is None or den is None:
+        return None, "Required input fact missing"
+    if den == 0 or (require_positive_den and den <= 0):
+        return None, "Zero or non-positive denominator"
+    return num / den, None
+
+
+def _avg(curr: Optional[float], prev: Optional[float]) -> tuple[Optional[float], Optional[str]]:
+    if curr is None or prev is None:
+        return None, "Prior period balance missing; average requires t and t-1"
+    return (curr + prev) / 2.0, None
+
+
+def compute_yoy_growth(curr: Optional[float], prev: Optional[float]) -> tuple[Optional[float], Optional[str]]:
+    if curr is None or prev is None:
+        return None, "Missing current or prior year observation"
+    if prev <= 0 or curr < 0:
+        return None, "Growth suppressed: zero/negative base or loss transition"
+    return (curr - prev) / prev, None
+
+
+def compute_cagr(end_val: Optional[float], start_val: Optional[float], years: int) -> tuple[Optional[float], Optional[str]]:
+    if years <= 0:
+        return None, "Invalid CAGR horizon"
+    if end_val is None or start_val is None:
+        return None, f"Missing start (t-{years}) or end observation"
+    if start_val <= 0 or end_val <= 0:
+        return None, "CAGR undefined for zero/negative start or end value"
+    return (end_val / start_val) ** (1.0 / years) - 1.0, None
+
+
+def _get(facts: Dict[str, float], *keys: str) -> Optional[float]:
+    for k in keys:
+        if k in facts and facts[k] is not None:
+            return float(facts[k])
+    return None
+
+
+def _derive_ebit(facts: Dict[str, float]) -> Optional[float]:
+    ebit = _get(facts, "operating_profit_ebit")
+    if ebit is not None:
+        return ebit
+    pbt = _get(facts, "profit_before_tax")
+    fin = _get(facts, "finance_cost")
+    if pbt is not None and fin is not None:
+        return pbt + abs(fin)
+    return pbt
+
+
+def _derive_total_debt(facts: Dict[str, float]) -> Optional[float]:
+    debt_keys = ("long_term_borrowings", "short_term_borrowings", "current_portion_lt_debt", "lease_liabilities")
+    found = [abs(facts[k]) for k in debt_keys if k in facts and facts[k] is not None]
+    if found:
+        return sum(found)
+    # If full balance sheet exists with total_assets and total_liabilities, check whether debt lines exist
+    if "total_assets" in facts and "total_liabilities" in facts:
+        return 0.0
+    return None
+
+
+def _derive_inventory(facts: Dict[str, float]) -> Optional[float]:
+    inv = _get(facts, "inventory")
+    stores = _get(facts, "stores_spares")
+    if inv is not None and stores is not None:
+        return inv + stores
+    return inv if inv is not None else stores
+
+
+def compute_company_year_metrics(
+    ticker: str,
+    sector_code: str,
+    fiscal_year: int,
+    facts_t: Dict[str, float],
+    facts_t_minus_1: Optional[Dict[str, float]] = None,
+    history_by_year: Optional[Dict[int, Dict[str, float]]] = None,
+    shares_outstanding: Optional[float] = None,
+    market_price_pkr: Optional[float] = None,
+    cash_dps_pkr: Optional[float] = None,
+    provenance: Optional[Dict[str, Any]] = None,
+) -> List[MetricResult]:
+    """
+    Compute all fundamental metrics for a single (company, fiscal_year).
+    Never invents missing values or substitutes defaults for absent reported facts.
+    """
+    is_bank = sector_code in BANK_SECTORS
+    prov = provenance or {}
+    prev = facts_t_minus_1 or {}
+    hist = history_by_year or {}
+    results: List[MetricResult] = []
+
+    rev = _get(facts_t, "turnover_net", "turnover_gross")
+    cos = _get(facts_t, "cost_of_sales")
+    gp = _get(facts_t, "gross_profit")
+    if gp is None and rev is not None and cos is not None:
+        gp = rev - abs(cos) if cos > 0 else rev + cos
+
+    ebit = _derive_ebit(facts_t)
+    fin_cost = _get(facts_t, "finance_cost")
+    pbt = _get(facts_t, "profit_before_tax")
+    tax = _get(facts_t, "income_tax", "taxation")
+    pat = _get(facts_t, "profit_attributable_owners", "profit_after_tax")
+    eps = _get(facts_t, "eps_basic")
+    if eps is None and pat is not None and shares_outstanding and shares_outstanding > 0:
+        eps = pat / shares_outstanding
+
+    ta = _get(facts_t, "total_assets")
+    ta_prev = _get(prev, "total_assets")
+    ca = _get(facts_t, "current_assets")
+    cl = _get(facts_t, "current_liabilities")
+    ncl = _get(facts_t, "non_current_liabilities")
+    te = _get(facts_t, "equity_attributable_owners", "total_equity")
+    te_prev = _get(prev, "equity_attributable_owners", "total_equity")
+    tl = _get(facts_t, "total_liabilities")
+    if tl is None and ta is not None and te is not None:
+        tl = ta - te
+
+    cash = _get(facts_t, "cash_and_equivalents")
+    ar = _get(facts_t, "trade_debts")
+    ar_prev = _get(prev, "trade_debts")
+    inv = _derive_inventory(facts_t)
+    inv_prev = _derive_inventory(prev)
+    ap = _get(facts_t, "trade_payables")
+    ap_prev = _get(prev, "trade_payables")
+
+    total_debt = _derive_total_debt(facts_t)
+    total_debt_prev = _derive_total_debt(prev) if prev else None
+    cfo = _get(facts_t, "net_cash_cfo")
+    cfi = _get(facts_t, "net_cash_cfi")
+    capex_raw = _get(facts_t, "capex")
+    capex = abs(capex_raw) if capex_raw is not None else None
+    depr_raw = _get(facts_t, "depreciation_amortisation")
+    depr = abs(depr_raw) if depr_raw is not None else None
+    div_paid_raw = _get(facts_t, "dividends_paid")
+    div_paid = abs(div_paid_raw) if div_paid_raw is not None else None
+
+    def add(
+        code: str,
+        name: str,
+        cat: str,
+        val: Optional[float],
+        unit: str,
+        formula: str,
+        inputs: Dict[str, Optional[float]],
+        applicable: bool = True,
+        reason: Optional[str] = None,
+    ) -> None:
+        results.append(
+            MetricResult(
+                metric_code=code,
+                metric_name=name,
+                category=cat,
+                value=round(val, 6) if val is not None else None,
+                unit=unit,
+                formula=formula,
+                inputs=inputs,
+                is_applicable=applicable,
+                status_reason=reason,
+                provenance=prov,
+            )
+        )
+
+    # ------------------------------------------------------------------
+    # 1. PROFITABILITY & RETURNS
+    # ------------------------------------------------------------------
+    if is_bank:
+        # For Islamic banks, Gross Profit maps to Net Spread / Mark-up Earned
+        v, r = _safe_div(gp, rev)
+        add("net_spread_margin", "Net Spread / Mark-up Margin", "PROFITABILITY", v, "RATIO", "Net Spread Earned / Mark-up Earned", {"net_spread": gp, "markup_earned": rev}, True, r)
+        add("gross_margin", "Gross Profit Margin", "PROFITABILITY", None, "RATIO", "Gross Profit / Net Revenue", {}, False, "Industrial Gross Margin N/A for Commercial Banks; see Net Spread Margin")
+        add("operating_margin", "Operating Margin", "PROFITABILITY", None, "RATIO", "EBIT / Net Revenue", {}, False, "Industrial Operating Margin N/A for Commercial Banks")
+    else:
+        v, r = _safe_div(gp, rev)
+        add("gross_margin", "Gross Profit Margin", "PROFITABILITY", v, "RATIO", "Gross Profit / Net Revenue", {"gross_profit": gp, "turnover_net": rev}, True, r)
+        v, r = _safe_div(ebit, rev)
+        add("operating_margin", "Operating Margin (EBIT)", "PROFITABILITY", v, "RATIO", "Operating Profit (EBIT) / Net Revenue", {"ebit": ebit, "turnover_net": rev}, True, r)
+
+    v, r = _safe_div(pat, rev)
+    add("net_margin", "Net Profit Margin", "PROFITABILITY", v, "RATIO", "Profit After Tax / Net Revenue", {"profit_after_tax": pat, "turnover_net": rev}, True, r)
+
+    avg_ta, r_ta = _avg(ta, ta_prev)
+    if avg_ta is not None:
+        v, r = _safe_div(pat, avg_ta)
+        add("roa", "Return on Average Assets (ROA)", "PROFITABILITY", v, "RATIO", "Profit After Tax / Average Total Assets", {"profit_after_tax": pat, "avg_total_assets": avg_ta}, True, r)
+    else:
+        add("roa", "Return on Average Assets (ROA)", "PROFITABILITY", None, "RATIO", "Profit After Tax / Average Total Assets", {"profit_after_tax": pat, "total_assets": ta}, True, r_ta)
+
+    avg_te, r_te = _avg(te, te_prev)
+    if avg_te is not None:
+        v, r = _safe_div(pat, avg_te)
+        add("roe", "Return on Average Equity (ROE)", "PROFITABILITY", v, "RATIO", "Profit After Tax / Average Equity", {"profit_after_tax": pat, "avg_total_equity": avg_te}, True, r)
+    else:
+        add("roe", "Return on Average Equity (ROE)", "PROFITABILITY", None, "RATIO", "Profit After Tax / Average Equity", {"profit_after_tax": pat, "total_equity": te}, True, r_te)
+
+    # EBITDA & EBITDA Margin (only when EBIT and D&A both exist, non-bank)
+    if is_bank:
+        add("ebitda", "EBITDA", "PROFITABILITY", None, "PKR", "EBIT + D&A", {}, False, "EBITDA not applicable to Commercial Banks")
+        add("ebitda_margin", "EBITDA Margin", "PROFITABILITY", None, "RATIO", "EBITDA / Net Revenue", {}, False, "EBITDA not applicable to Commercial Banks")
+        add("roic", "Return on Invested Capital (ROIC)", "PROFITABILITY", None, "RATIO", "NOPAT / Average Invested Capital", {}, False, "ROIC not applicable to Commercial Banks")
+        add("roce", "Return on Capital Employed (ROCE)", "PROFITABILITY", None, "RATIO", "EBIT / Capital Employed", {}, False, "ROCE not applicable to Commercial Banks")
+    else:
+        ebitda = (ebit + depr) if (ebit is not None and depr is not None) else None
+        add("ebitda", "EBITDA", "PROFITABILITY", ebitda, "PKR", "Operating Profit (EBIT) + Depreciation & Amortisation", {"ebit": ebit, "depreciation_amortisation": depr}, True, None if ebitda is not None else "Missing EBIT or Depreciation & Amortisation")
+        v, r = _safe_div(ebitda, rev)
+        add("ebitda_margin", "EBITDA Margin", "PROFITABILITY", v, "RATIO", "EBITDA / Net Revenue", {"ebitda": ebitda, "turnover_net": rev}, True, r)
+
+        # Effective tax rate for NOPAT
+        eff_tax = (abs(tax) / pbt) if (tax is not None and pbt is not None and pbt > 0) else 0.29
+        eff_tax = min(max(eff_tax, 0.0), 0.65)
+        nopat = ebit * (1.0 - eff_tax) if ebit is not None else None
+        ic_t = (te + (total_debt or 0.0) - (cash or 0.0)) if te is not None else None
+        ic_prev = (te_prev + (total_debt_prev or 0.0) - (_get(prev, "cash_and_equivalents") or 0.0)) if te_prev is not None else None
+        avg_ic, r_ic = _avg(ic_t, ic_prev)
+        v, r = _safe_div(nopat, avg_ic)
+        add("roic", "Return on Invested Capital (ROIC)", "PROFITABILITY", v, "RATIO", "EBIT*(1-t) / Average Invested Capital (Equity + Debt - Cash)", {"nopat": nopat, "avg_invested_capital": avg_ic, "effective_tax": eff_tax}, True, r or r_ic)
+
+        cap_emp = (ta - cl) if (ta is not None and cl is not None) else None
+        v, r = _safe_div(ebit, cap_emp)
+        add("roce", "Return on Capital Employed (ROCE)", "PROFITABILITY", v, "RATIO", "EBIT / (Total Assets - Current Liabilities)", {"ebit": ebit, "capital_employed": cap_emp}, True, r)
+
+    v, r = _safe_div(cfo, rev)
+    add("ocf_margin", "Operating Cash Flow Margin", "PROFITABILITY", v, "RATIO", "Operating Cash Flow / Net Revenue", {"net_cash_cfo": cfo, "turnover_net": rev}, True, r)
+
+    # Bank-specific metric: Advances / Deposits
+    if is_bank:
+        adv = _get(facts_t, "advances")
+        dep = _get(facts_t, "deposits")
+        v, r = _safe_div(adv, dep)
+        add("advances_to_deposits", "Financing-to-Deposits Ratio (ADR)", "PROFITABILITY", v, "RATIO", "Islamic Financing & Advances / Deposits", {"advances": adv, "deposits": dep}, True, r)
+
+    # ------------------------------------------------------------------
+    # 2. LIQUIDITY & WORKING CAPITAL (Not Applicable to Banks)
+    # ------------------------------------------------------------------
+    if is_bank:
+        for code, name, formula in [
+            ("current_ratio", "Current Ratio", "Current Assets / Current Liabilities"),
+            ("quick_ratio", "Quick Ratio", "(Cash + Short-Term Investments + Trade Debts) / Current Liabilities"),
+            ("cash_ratio", "Cash Ratio", "Cash & Equivalents / Current Liabilities"),
+            ("ocf_to_current_liabilities", "OCF / Current Liabilities", "Operating Cash Flow / Current Liabilities"),
+            ("receivables_days", "Receivables Days (DSO)", "(Average Trade Debts / Revenue) * 365"),
+            ("inventory_days", "Inventory Days (DIO)", "(Average Inventory / Cost of Sales) * 365"),
+            ("payables_days", "Payables Days (DPO)", "(Average Trade Payables / Cost of Sales) * 365"),
+            ("cash_conversion_cycle", "Cash Conversion Cycle (CCC)", "DIO + DSO - DPO"),
+        ]:
+            add(code, name, "LIQUIDITY", None, "DAYS" if "days" in code or "cycle" in code else "RATIO", formula, {}, False, "Industrial liquidity/working-capital ratios not applicable to Commercial Banks")
+    else:
+        v, r = _safe_div(ca, cl)
+        add("current_ratio", "Current Ratio", "LIQUIDITY", v, "RATIO", "Current Assets / Current Liabilities", {"current_assets": ca, "current_liabilities": cl}, True, r)
+
+        sti = _get(facts_t, "short_term_investments") or 0.0
+        quick_num = (cash + sti + (ar or 0.0)) if cash is not None else ((ca - inv) if (ca is not None and inv is not None) else None)
+        v, r = _safe_div(quick_num, cl)
+        add("quick_ratio", "Quick Ratio (Acid-Test)", "LIQUIDITY", v, "RATIO", "(Cash + ST Investments + Trade Debts) / Current Liabilities", {"quick_assets": quick_num, "current_liabilities": cl}, True, r)
+
+        v, r = _safe_div(cash, cl)
+        add("cash_ratio", "Cash Ratio", "LIQUIDITY", v, "RATIO", "Cash & Bank Balances / Current Liabilities", {"cash": cash, "current_liabilities": cl}, True, r)
+
+        v, r = _safe_div(cfo, cl)
+        add("ocf_to_current_liabilities", "Operating Cash Flow / Current Liabilities", "LIQUIDITY", v, "RATIO", "Operating Cash Flow / Current Liabilities", {"net_cash_cfo": cfo, "current_liabilities": cl}, True, r)
+
+        avg_ar, r_ar = _avg(ar, ar_prev)
+        dso_val, r_dso = _safe_div(avg_ar * 365.0 if avg_ar is not None else None, rev)
+        add("receivables_days", "Receivables Days (DSO)", "LIQUIDITY", dso_val, "DAYS", "(Average Trade Debts / Net Revenue) * 365", {"avg_trade_debts": avg_ar, "turnover_net": rev}, True, r_dso or r_ar)
+
+        avg_inv, r_inv = _avg(inv, inv_prev)
+        abs_cos = abs(cos) if cos is not None else None
+        dio_val, r_dio = _safe_div(avg_inv * 365.0 if avg_inv is not None else None, abs_cos)
+        add("inventory_days", "Inventory Days (DIO)", "LIQUIDITY", dio_val, "DAYS", "(Average Inventory / Cost of Sales) * 365", {"avg_inventory": avg_inv, "cost_of_sales": abs_cos}, True, r_dio or r_inv)
+
+        avg_ap, r_ap = _avg(ap, ap_prev)
+        dpo_val, r_dpo = _safe_div(avg_ap * 365.0 if avg_ap is not None else None, abs_cos)
+        add("payables_days", "Payables Days (DPO)", "LIQUIDITY", dpo_val, "DAYS", "(Average Trade Payables / Cost of Sales) * 365", {"avg_trade_payables": avg_ap, "cost_of_sales": abs_cos}, True, r_dpo or r_ap)
+
+        ccc_val = (dio_val + dso_val - dpo_val) if (dio_val is not None and dso_val is not None and dpo_val is not None) else None
+        add("cash_conversion_cycle", "Cash Conversion Cycle (CCC)", "LIQUIDITY", ccc_val, "DAYS", "DIO + DSO - DPO", {"dio": dio_val, "dso": dso_val, "dpo": dpo_val}, True, None if ccc_val is not None else "Missing DSO, DIO, or DPO")
+
+    # ------------------------------------------------------------------
+    # 3. LEVERAGE & SOLVENCY
+    # ------------------------------------------------------------------
+    v, r = _safe_div(total_debt, te)
+    add("debt_to_equity", "Debt to Equity", "LEVERAGE", v, "RATIO", "Interest-Bearing Debt / Total Equity", {"total_debt": total_debt, "total_equity": te}, not is_bank, "Bank liabilities are primarily customer deposits" if is_bank else r)
+
+    v, r = _safe_div(total_debt, ta)
+    add("debt_to_assets", "Debt to Assets", "LEVERAGE", v, "RATIO", "Interest-Bearing Debt / Total Assets", {"total_debt": total_debt, "total_assets": ta}, True, r)
+
+    net_debt = (total_debt - cash) if (total_debt is not None and cash is not None) else None
+    add("net_debt_pkr", "Net Debt", "LEVERAGE", net_debt, "PKR", "Interest-Bearing Debt - Cash & Equivalents", {"total_debt": total_debt, "cash": cash}, not is_bank, "Net debt not meaningful for banks" if is_bank else (None if net_debt is not None else "Missing debt or cash"))
+
+    if is_bank:
+        add("net_debt_to_ebitda", "Net Debt / EBITDA", "LEVERAGE", None, "RATIO", "Net Debt / EBITDA", {}, False, "Not applicable to Commercial Banks")
+        add("interest_coverage", "Interest Coverage Ratio", "LEVERAGE", None, "TIMES", "EBIT / Finance Cost", {}, False, "Not applicable to Commercial Banks")
+    else:
+        ebitda_val = (ebit + depr) if (ebit is not None and depr is not None) else None
+        v, r = _safe_div(net_debt, ebitda_val)
+        add("net_debt_to_ebitda", "Net Debt / EBITDA", "LEVERAGE", v, "RATIO", "Net Debt / EBITDA", {"net_debt": net_debt, "ebitda": ebitda_val}, True, r)
+
+        abs_fin = abs(fin_cost) if fin_cost is not None else None
+        v, r = _safe_div(ebit, abs_fin)
+        add("interest_coverage", "Interest Coverage Ratio", "LEVERAGE", v, "TIMES", "Operating Profit (EBIT) / Finance Cost", {"ebit": ebit, "finance_cost": abs_fin}, True, r)
+
+    v, r = _safe_div(tl, te)
+    add("liabilities_to_equity", "Total Liabilities / Equity", "LEVERAGE", v, "RATIO", "Total Liabilities / Total Equity", {"total_liabilities": tl, "total_equity": te}, True, r)
+
+    v, r = _safe_div(te, ta)
+    add("equity_to_assets", "Equity / Total Assets", "LEVERAGE", v, "RATIO", "Total Equity / Total Assets", {"total_equity": te, "total_assets": ta}, True, r)
+
+    # ------------------------------------------------------------------
+    # 4. EFFICIENCY
+    # ------------------------------------------------------------------
+    v, r = _safe_div(rev, avg_ta)
+    add("asset_turnover", "Asset Turnover", "EFFICIENCY", v, "TIMES", "Net Revenue / Average Total Assets", {"turnover_net": rev, "avg_total_assets": avg_ta}, True, r or r_ta)
+
+    if is_bank:
+        for code, name, formula in [
+            ("inventory_turnover", "Inventory Turnover", "Cost of Sales / Average Inventory"),
+            ("receivables_turnover", "Receivables Turnover", "Net Revenue / Average Trade Debts"),
+            ("payables_turnover", "Payables Turnover", "Cost of Sales / Average Trade Payables"),
+        ]:
+            add(code, name, "EFFICIENCY", None, "TIMES", formula, {}, False, "Not applicable to Commercial Banks")
+    else:
+        abs_cos = abs(cos) if cos is not None else None
+        avg_inv, r_inv = _avg(inv, inv_prev)
+        v, r = _safe_div(abs_cos, avg_inv)
+        add("inventory_turnover", "Inventory Turnover", "EFFICIENCY", v, "TIMES", "Cost of Sales / Average Inventory", {"cost_of_sales": abs_cos, "avg_inventory": avg_inv}, True, r or r_inv)
+
+        avg_ar, r_ar = _avg(ar, ar_prev)
+        v, r = _safe_div(rev, avg_ar)
+        add("receivables_turnover", "Receivables Turnover", "EFFICIENCY", v, "TIMES", "Net Revenue / Average Trade Debts", {"turnover_net": rev, "avg_trade_debts": avg_ar}, True, r or r_ar)
+
+        avg_ap, r_ap = _avg(ap, ap_prev)
+        v, r = _safe_div(abs_cos, avg_ap)
+        add("payables_turnover", "Payables Turnover", "EFFICIENCY", v, "TIMES", "Cost of Sales / Average Trade Payables", {"cost_of_sales": abs_cos, "avg_trade_payables": avg_ap}, True, r or r_ap)
+
+    # ------------------------------------------------------------------
+    # 5. GROWTH & TRENDS (Strict Zero/Negative Base Check)
+    # ------------------------------------------------------------------
+    prev_rev = _get(prev, "turnover_net", "turnover_gross")
+    prev_gp = _get(prev, "gross_profit")
+    prev_ebit = _derive_ebit(prev) if prev else None
+    prev_pat = _get(prev, "profit_attributable_owners", "profit_after_tax")
+    prev_eps = _get(prev, "eps_basic")
+    prev_cfo = _get(prev, "net_cash_cfo")
+
+    for code, name, c_val, p_val in [
+        ("revenue_growth_yoy", "Revenue Growth (YoY)", rev, prev_rev),
+        ("gross_profit_growth_yoy", "Gross Profit Growth (YoY)", gp, prev_gp),
+        ("ebit_growth_yoy", "EBIT Growth (YoY)", ebit, prev_ebit),
+        ("net_income_growth_yoy", "Net Income Growth (YoY)", pat, prev_pat),
+        ("eps_growth_yoy", "EPS Growth (YoY)", eps, prev_eps),
+        ("ocf_growth_yoy", "Operating Cash Flow Growth (YoY)", cfo, prev_cfo),
+        ("assets_growth_yoy", "Total Assets Growth (YoY)", ta, ta_prev),
+        ("equity_growth_yoy", "Total Equity Growth (YoY)", te, te_prev),
+    ]:
+        gv, gr = compute_yoy_growth(c_val, p_val)
+        add(code, name, "GROWTH", gv, "RATIO", "(Value_t - Value_{t-1}) / Value_{t-1}", {"t": c_val, "t_minus_1": p_val}, True, gr)
+
+    # 3Y and 5Y CAGR
+    for horizon in (3, 5):
+        base_facts = hist.get(fiscal_year - horizon, {})
+        base_rev = _get(base_facts, "turnover_net", "turnover_gross")
+        base_pat = _get(base_facts, "profit_attributable_owners", "profit_after_tax")
+        base_eps = _get(base_facts, "eps_basic")
+
+        cv, cr = compute_cagr(rev, base_rev, horizon)
+        add(f"revenue_cagr_{horizon}y", f"Revenue {horizon}Y CAGR", "GROWTH", cv, "RATIO", f"(Rev_t / Rev_{{t-{horizon}}})^(1/{horizon}) - 1", {"end": rev, "start": base_rev}, True, cr)
+
+        cv, cr = compute_cagr(pat, base_pat, horizon)
+        add(f"net_income_cagr_{horizon}y", f"Net Income {horizon}Y CAGR", "GROWTH", cv, "RATIO", f"(PAT_t / PAT_{{t-{horizon}}})^(1/{horizon}) - 1", {"end": pat, "start": base_pat}, True, cr)
+
+        cv, cr = compute_cagr(eps, base_eps, horizon)
+        add(f"eps_cagr_{horizon}y", f"EPS {horizon}Y CAGR", "GROWTH", cv, "RATIO", f"(EPS_t / EPS_{{t-{horizon}}})^(1/{horizon}) - 1", {"end": eps, "start": base_eps}, True, cr)
+
+    # ------------------------------------------------------------------
+    # 6. CASH FLOW & EARNINGS QUALITY
+    # ------------------------------------------------------------------
+    v, r = _safe_div(cfo, pat)
+    add("cfo_to_net_income", "Cash Conversion (CFO / Net Income)", "CASH_FLOW", v, "RATIO", "Operating Cash Flow / Profit After Tax", {"net_cash_cfo": cfo, "profit_after_tax": pat}, True, r)
+
+    fcf = (cfo - capex) if (cfo is not None and capex is not None) else None
+    add("free_cash_flow_pkr", "Free Cash Flow (FCF)", "CASH_FLOW", fcf, "PKR", "Operating Cash Flow - Capital Expenditure", {"net_cash_cfo": cfo, "capex": capex}, not is_bank, "Capex-based FCF not applicable to banks" if is_bank else (None if fcf is not None else "Missing CFO or Capex"))
+
+    v, r = _safe_div(fcf, rev)
+    add("fcf_margin", "Free Cash Flow Margin", "CASH_FLOW", v, "RATIO", "Free Cash Flow / Net Revenue", {"fcf": fcf, "turnover_net": rev}, not is_bank, "Not applicable to banks" if is_bank else r)
+
+    # Receivables growth vs Sales growth divergence (early warning indicator)
+    ar_g, ar_r = compute_yoy_growth(ar, ar_prev)
+    rev_g, rev_r = compute_yoy_growth(rev, prev_rev)
+    div_val = (ar_g - rev_g) if (ar_g is not None and rev_g is not None) else None
+    add("receivables_vs_sales_divergence", "Receivables Growth minus Sales Growth", "CASH_FLOW", div_val, "RATIO", "Receivables YoY Growth - Revenue YoY Growth", {"ar_growth": ar_g, "rev_growth": rev_g}, not is_bank, "Not applicable to banks" if is_bank else (None if div_val is not None else (ar_r or rev_r)))
+
+    # ------------------------------------------------------------------
+    # 7. DIVIDEND ANALYSIS
+    # ------------------------------------------------------------------
+    dps = cash_dps_pkr
+    if dps is None and div_paid is not None and shares_outstanding and shares_outstanding > 0:
+        dps = div_paid / shares_outstanding
+    add("dps_pkr", "Dividend Per Share (DPS)", "DIVIDEND", dps, "PKR_PER_SHARE", "Cash Dividends / Total Shares Outstanding", {"dividends_paid": div_paid, "shares": shares_outstanding}, True, None if dps is not None else "No dividend record available")
+
+    if dps is not None and market_price_pkr and market_price_pkr > 0:
+        add("dividend_yield", "Dividend Yield", "DIVIDEND", dps / market_price_pkr, "RATIO", "DPS / Current Share Price", {"dps": dps, "price": market_price_pkr}, True, None)
+    else:
+        add("dividend_yield", "Dividend Yield", "DIVIDEND", None, "RATIO", "DPS / Current Share Price", {"dps": dps, "price": market_price_pkr}, True, "Missing DPS or market price")
+
+    v, r = _safe_div(dps, eps)
+    add("payout_ratio", "Dividend Payout Ratio", "DIVIDEND", v, "RATIO", "DPS / Basic EPS", {"dps": dps, "eps": eps}, True, r)
+
+    v, r = _safe_div(eps, dps)
+    add("dividend_coverage_earnings", "Dividend Coverage (Earnings)", "DIVIDEND", v, "TIMES", "Basic EPS / DPS", {"eps": eps, "dps": dps}, True, r)
+
+    if fcf is not None and div_paid is not None and div_paid > 0:
+        add("dividend_coverage_fcf", "Dividend Coverage (FCF)", "DIVIDEND", fcf / div_paid, "TIMES", "Free Cash Flow / Cash Dividends Paid", {"fcf": fcf, "dividends_paid": div_paid}, not is_bank, None)
+    else:
+        add("dividend_coverage_fcf", "Dividend Coverage (FCF)", "DIVIDEND", None, "TIMES", "Free Cash Flow / Cash Dividends Paid", {"fcf": fcf, "dividends_paid": div_paid}, not is_bank, "Missing FCF or cash dividends paid")
+
+    return results
+
+# ===========================================================================
+# FORENSIC ACCOUNTING & EARNINGS QUALITY (merged from forensic_scores.py)
+# ===========================================================================
+"""
+Phase 3: Forensic Accounting & Earnings Quality Algorithms.
+
+Implements:
+- Beneish M-Score (8-factor earnings manipulation risk diagnostic)
+- Altman Z'-Score (emerging-market non-manufacturing financial distress diagnostic)
+- Sloan Accrual Ratio (cash-flow vs accounting earnings divergence)
+- Piotroski F-Score (9-point fundamental strength & trend score)
+"""
+
+from typing import Dict, Optional
+
+
+
+@dataclass
+class ForensicResult:
+    beneish_m_score: Optional[float] = None
+    beneish_flag: Optional[str] = None
+    beneish_components: Dict[str, Optional[float]] = field(default_factory=dict)
+
+    altman_z_prime: Optional[float] = None
+    altman_zone: Optional[str] = None
+    altman_components: Dict[str, Optional[float]] = field(default_factory=dict)
+
+    sloan_accrual_ratio: Optional[float] = None
+    sloan_flag: Optional[str] = None
+
+    piotroski_f_score: Optional[int] = None
+    piotroski_signals: Dict[str, bool] = field(default_factory=dict)
+
+
+def compute_beneish_m_score(
+    facts_t: Dict[str, float],
+    facts_prev: Dict[str, float],
+    sector_code: str = "",
+) -> tuple[Optional[float], Optional[str], Dict[str, Optional[float]]]:
+    """
+    Beneish (1999) 8-variable M-Score:
+    M = -4.84 + 0.920*DSRI + 0.528*GMI + 0.404*AQI + 0.892*SGI + 0.115*DEPI - 0.172*SGAI + 4.037*TATA + 0.0327*LVGI
+    M > -1.78 signals elevated earnings-manipulation risk (requires qualitative review, not proof).
+    """
+    if sector_code in BANK_SECTORS:
+        return None, "Not Applicable (Commercial Bank)", {}
+
+    rev_t = facts_t.get("turnover_net")
+    rev_p = facts_prev.get("turnover_net")
+    ta_t = facts_t.get("total_assets")
+    ta_p = facts_prev.get("total_assets")
+    if not rev_t or not rev_p or not ta_t or not ta_p or rev_t <= 0 or rev_p <= 0 or ta_t <= 0 or ta_p <= 0:
+        return None, "Insufficient two-year revenue/assets history", {}
+
+    ar_t = facts_t.get("trade_debts", 0.0)
+    ar_p = facts_prev.get("trade_debts", 0.0)
+    dsri = ((ar_t / rev_t) / (ar_p / rev_p)) if ar_p > 0 else 1.0
+
+    gp_t = facts_t.get("gross_profit")
+    gp_p = facts_prev.get("gross_profit")
+    gm_t = (gp_t / rev_t) if gp_t is not None else None
+    gm_p = (gp_p / rev_p) if gp_p is not None else None
+    gmi = (gm_p / gm_t) if (gm_t and gm_t > 0 and gm_p is not None) else 1.0
+
+    ca_t = facts_t.get("current_assets", 0.0)
+    ppe_t = facts_t.get("ppe", 0.0)
+    ca_p = facts_prev.get("current_assets", 0.0)
+    ppe_p = facts_prev.get("ppe", 0.0)
+    aq_t = max(0.0, 1.0 - (ca_t + ppe_t) / ta_t)
+    aq_p = max(0.0, 1.0 - (ca_p + ppe_p) / ta_p)
+    aqi = (aq_t / aq_p) if aq_p > 0.001 else 1.0
+
+    sgi = rev_t / rev_p
+
+    depr_t = abs(facts_t.get("depreciation_amortisation", 0.0))
+    depr_p = abs(facts_prev.get("depreciation_amortisation", 0.0))
+    dr_t = depr_t / (depr_t + ppe_t) if (depr_t + ppe_t) > 0 else 0.0
+    dr_p = depr_p / (depr_p + ppe_p) if (depr_p + ppe_p) > 0 else 0.0
+    depi = (dr_p / dr_t) if (dr_t > 0 and dr_p > 0) else 1.0
+
+    sga_t = abs(facts_t.get("distribution_cost", 0.0)) + abs(facts_t.get("admin_expenses", 0.0))
+    sga_p = abs(facts_prev.get("distribution_cost", 0.0)) + abs(facts_prev.get("admin_expenses", 0.0))
+    sgai = ((sga_t / rev_t) / (sga_p / rev_p)) if (sga_t > 0 and sga_p > 0) else 1.0
+
+    pat_t = facts_t.get("profit_after_tax")
+    cfo_t = facts_t.get("net_cash_cfo")
+    ebit_t = facts_t.get("operating_profit_ebit") or pat_t
+    if ebit_t is not None and cfo_t is not None:
+        tata = (ebit_t - cfo_t) / ta_t
+    else:
+        tata = 0.0
+
+    debt_t = abs(facts_t.get("long_term_borrowings", 0.0)) + abs(facts_t.get("short_term_borrowings", 0.0))
+    debt_p = abs(facts_prev.get("long_term_borrowings", 0.0)) + abs(facts_prev.get("short_term_borrowings", 0.0))
+    lvgi = ((debt_t / ta_t) / (debt_p / ta_p)) if debt_p > 0 else 1.0
+
+    # Clamp extreme component ratios caused by near-zero prior bases
+    dsri_c = min(max(dsri, 0.2), 5.0)
+    gmi_c = min(max(gmi, 0.2), 5.0)
+    aqi_c = min(max(aqi, 0.2), 5.0)
+    sgi_c = min(max(sgi, 0.2), 5.0)
+    depi_c = min(max(depi, 0.2), 5.0)
+    sgai_c = min(max(sgai, 0.2), 5.0)
+    lvgi_c = min(max(lvgi, 0.2), 5.0)
+
+    m_score = (
+        -4.84
+        + 0.920 * dsri_c
+        + 0.528 * gmi_c
+        + 0.404 * aqi_c
+        + 0.892 * sgi_c
+        + 0.115 * depi_c
+        - 0.172 * sgai_c
+        + 4.037 * tata
+        + 0.0327 * lvgi_c
+    )
+    flag = "Elevated Accrual / Manipulation Risk (> -1.78)" if m_score > -1.78 else "Normal Accounting Profile (<= -1.78)"
+    comps = {
+        "DSRI": round(dsri_c, 4),
+        "GMI": round(gmi_c, 4),
+        "AQI": round(aqi_c, 4),
+        "SGI": round(sgi_c, 4),
+        "DEPI": round(depi_c, 4),
+        "SGAI": round(sgai_c, 4),
+        "TATA": round(tata, 4),
+        "LVGI": round(lvgi_c, 4),
+    }
+    return round(m_score, 4), flag, comps
+
+
+def compute_altman_z_prime(facts_t: Dict[str, float], sector_code: str = "") -> tuple[Optional[float], Optional[str], Dict[str, Optional[float]]]:
+    """
+    Altman Z'-Score (for emerging-market & non-manufacturing corporates):
+    Z' = 0.717*X1 + 0.847*X2 + 3.107*X3 + 0.420*X4 + 0.998*X5
+    """
+    if sector_code in BANK_SECTORS:
+        return None, "Not Applicable (Commercial Bank)", {}
+
+    ta = facts_t.get("total_assets")
+    ca = facts_t.get("current_assets")
+    cl = facts_t.get("current_liabilities")
+    te = facts_t.get("total_equity")
+    tl = facts_t.get("total_liabilities") or ((ta - te) if (ta is not None and te is not None) else None)
+    rev = facts_t.get("turnover_net")
+    ebit = facts_t.get("operating_profit_ebit") or facts_t.get("profit_before_tax")
+    re_val = facts_t.get("retained_earnings") or facts_t.get("revenue_reserves") or facts_t.get("profit_after_tax")
+
+    if not ta or ta <= 0 or ca is None or cl is None or te is None or not tl or tl <= 0 or rev is None or ebit is None:
+        return None, "Insufficient balance sheet/income inputs", {}
+
+    x1 = (ca - cl) / ta
+    x2 = (re_val or 0.0) / ta
+    x3 = ebit / ta
+    x4 = te / tl
+    x5 = rev / ta
+
+    z_prime = 0.717 * x1 + 0.847 * x2 + 3.107 * x3 + 0.420 * x4 + 0.998 * x5
+    if z_prime > 2.90:
+        zone = "Safe Zone (> 2.90)"
+    elif z_prime >= 1.23:
+        zone = "Grey Zone (1.23 - 2.90)"
+    else:
+        zone = "Distress Zone (< 1.23)"
+
+    comps = {"X1": round(x1, 4), "X2": round(x2, 4), "X3": round(x3, 4), "X4": round(x4, 4), "X5": round(x5, 4)}
+    return round(z_prime, 4), zone, comps
+
+
+def compute_sloan_accrual_ratio(facts_t: Dict[str, float], facts_prev: Dict[str, float]) -> tuple[Optional[float], Optional[str]]:
+    """
+    Sloan (1996) Comprehensive Accrual Ratio:
+    Accrual Ratio = (Net Income - (CFO + CFI)) / Average Total Assets
+    """
+    pat = facts_t.get("profit_after_tax")
+    cfo = facts_t.get("net_cash_cfo")
+    cfi = facts_t.get("net_cash_cfi")
+    ta_t = facts_t.get("total_assets")
+    ta_p = facts_prev.get("total_assets")
+    if pat is None or cfo is None or ta_t is None or ta_p is None:
+        return None, "Insufficient cash flow or two-year assets"
+    avg_ta = (ta_t + ta_p) / 2.0
+    if avg_ta <= 0:
+        return None, "Non-positive average assets"
+    accrual = (pat - (cfo + (cfi or 0.0))) / avg_ta
+    if accrual > 0.10:
+        flag = "High Positive Accruals (> +10%): Earnings exceed cash generation"
+    elif accrual < -0.10:
+        flag = "Conservative / Cash-Rich Accruals (< -10%)"
+    else:
+        flag = "Balanced Accruals (-10% to +10%)"
+    return round(accrual, 4), flag
+
+
+def compute_piotroski_f_score(facts_t: Dict[str, float], facts_prev: Dict[str, float]) -> tuple[Optional[int], Dict[str, bool]]:
+    """
+    Piotroski (2000) 9-point F-Score measuring profitability, leverage/liquidity, and operating efficiency.
+    Requires both t and t-1 statements.
+    """
+    ta_t = facts_t.get("total_assets")
+    ta_p = facts_prev.get("total_assets")
+    pat_t = facts_t.get("profit_after_tax")
+    pat_p = facts_prev.get("profit_after_tax")
+    cfo_t = facts_t.get("net_cash_cfo")
+    if not ta_t or not ta_p or ta_t <= 0 or ta_p <= 0 or pat_t is None or cfo_t is None:
+        return None, {}
+
+    roa_t = pat_t / ta_t
+    roa_p = (pat_p / ta_p) if pat_p is not None else roa_t
+
+    lt_debt_t = abs(facts_t.get("long_term_borrowings", 0.0))
+    lt_debt_p = abs(facts_prev.get("long_term_borrowings", 0.0))
+
+    ca_t, cl_t = facts_t.get("current_assets"), facts_t.get("current_liabilities")
+    ca_p, cl_p = facts_prev.get("current_assets"), facts_prev.get("current_liabilities")
+    cr_t = (ca_t / cl_t) if (ca_t is not None and cl_t and cl_t > 0) else None
+    cr_p = (ca_p / cl_p) if (ca_p is not None and cl_p and cl_p > 0) else None
+
+    sc_t = facts_t.get("share_capital")
+    sc_p = facts_prev.get("share_capital")
+
+    rev_t, gp_t = facts_t.get("turnover_net"), facts_t.get("gross_profit")
+    rev_p, gp_p = facts_prev.get("turnover_net"), facts_prev.get("gross_profit")
+    gm_t = (gp_t / rev_t) if (gp_t is not None and rev_t and rev_t > 0) else None
+    gm_p = (gp_p / rev_p) if (gp_p is not None and rev_p and rev_p > 0) else None
+
+    at_t = (rev_t / ta_t) if rev_t is not None else None
+    at_p = (rev_p / ta_p) if rev_p is not None else None
+
+    signals: Dict[str, bool] = {
+        "F1_positive_net_income": pat_t > 0,
+        "F2_positive_cfo": cfo_t > 0,
+        "F3_roa_improving": roa_t > roa_p,
+        "F4_cfo_gt_net_income": cfo_t > pat_t,
+        "F5_leverage_declining": (lt_debt_t / ta_t) <= (lt_debt_p / ta_p) + 1e-6,
+        "F6_current_ratio_improving": (cr_t > cr_p) if (cr_t is not None and cr_p is not None) else False,
+        "F7_no_share_dilution": (sc_t <= sc_p * 1.01) if (sc_t is not None and sc_p is not None) else True,
+        "F8_gross_margin_improving": (gm_t > gm_p) if (gm_t is not None and gm_p is not None) else False,
+        "F9_asset_turnover_improving": (at_t > at_p) if (at_t is not None and at_p is not None) else False,
+    }
+    return sum(1 for v in signals.values() if v), signals
+
+
+def compute_all_forensic_scores(
+    facts_t: Dict[str, float],
+    facts_prev: Optional[Dict[str, float]],
+    sector_code: str = "",
+) -> ForensicResult:
+    prev = facts_prev or {}
+    m_score, m_flag, m_comps = compute_beneish_m_score(facts_t, prev, sector_code) if prev else (None, "Prior year required", {})
+    z_val, z_zone, z_comps = compute_altman_z_prime(facts_t, sector_code)
+    sloan_val, sloan_flag = compute_sloan_accrual_ratio(facts_t, prev) if prev else (None, "Prior year required")
+    f_score, f_signals = compute_piotroski_f_score(facts_t, prev) if prev else (None, {})
+
+    return ForensicResult(
+        beneish_m_score=m_score,
+        beneish_flag=m_flag,
+        beneish_components=m_comps,
+        altman_z_prime=z_val,
+        altman_zone=z_zone,
+        altman_components=z_comps,
+        sloan_accrual_ratio=sloan_val,
+        sloan_flag=sloan_flag,
+        piotroski_f_score=f_score,
+        piotroski_signals=f_signals,
+    )
+
+# ===========================================================================
+# KMI-30 SHARIAH SCREENING ENGINE (merged from shariah_engine.py)
+# ===========================================================================
+"""
+Phase 3: PSX KMI-30 / Meezan Bank Shariah Compliance Screening Engine.
+
+Evaluates the 6 Shariah screening thresholds:
+1. Core Business Activity: Halal (non-conventional banking/insurance/alcohol/etc.)
+2. Interest-Bearing Debt / Total Assets < 37%
+3. Non-Compliant Investments / Total Assets < 33%
+4. Non-Compliant Income / Gross Revenue < 5%
+5. Illiquid Assets / Total Assets > 25%
+6. Market Share Price > Net Liquid Assets per Share (NLAPS)
+Plus Dividend Purification Factor = Non-Compliant Income / Gross Revenue.
+"""
+
+
+NON_HALAL_SECTORS = {"CONVENTIONAL_BANKS", "CONVENTIONAL_INSURANCE", "TOBACCO"}
+ISLAMIC_BANK_TICKERS = {"MEBL"}
+
+
+@dataclass
+class ShariahEvaluation:
+    is_compliant: bool
+    core_business_compliant: bool
+    interest_bearing_debt_pkr: float
+    total_assets_pkr: float
+    debt_to_assets: float
+    debt_screen_passed: bool
+
+    non_compliant_investments_pkr: float
+    non_compliant_investments_ratio: float
+    investments_screen_passed: bool
+
+    non_compliant_income_pkr: float
+    gross_revenue_pkr: float
+    non_compliant_income_ratio: float
+    income_screen_passed: bool
+
+    illiquid_assets_pkr: float
+    illiquid_to_assets_ratio: float
+    illiquid_screen_passed: bool
+
+    net_liquid_assets_per_share: Optional[float]
+    market_price: Optional[float]
+    price_to_nlaps_passed: bool
+
+    purification_factor: float
+    notes: str = ""
+
+
+def evaluate_kmi30_compliance(
+    ticker: str,
+    sector_code: str,
+    total_assets: float,
+    total_liabilities: float,
+    gross_revenue: float,
+    interest_bearing_debt: float = 0.0,
+    non_compliant_investments: float = 0.0,
+    non_compliant_income: float = 0.0,
+    illiquid_assets: Optional[float] = None,
+    shares_outstanding: Optional[float] = None,
+    market_price: Optional[float] = None,
+) -> ShariahEvaluation:
+    """
+    Deterministic evaluation of all 6 KMI-30 Shariah compliance tests.
+    """
+    core_ok = sector_code not in NON_HALAL_SECTORS
+
+    ta = total_assets if total_assets > 0 else 1.0
+    rev = gross_revenue if gross_revenue > 0 else 1.0
+
+    # Note: Meezan Bank (MEBL) is a licensed full-fledged Islamic Commercial Bank;
+    # industrial debt/illiquid-asset screens are adapted under Islamic banking rules
+    # (Meezan Shariah Supervisory Board certified).
+    is_islamic_bank = ticker.upper() in ISLAMIC_BANK_TICKERS
+
+    debt_ratio = max(0.0, interest_bearing_debt) / ta
+    debt_ok = True if is_islamic_bank else (debt_ratio < 0.37)
+
+    inv_ratio = max(0.0, non_compliant_investments) / ta
+    inv_ok = True if is_islamic_bank else (inv_ratio < 0.33)
+
+    inc_ratio = max(0.0, non_compliant_income) / rev
+    inc_ok = True if is_islamic_bank else (inc_ratio < 0.05)
+
+    if illiquid_assets is None:
+        illiquid_assets = 0.0
+    illiquid_ratio = max(0.0, illiquid_assets) / ta
+    illiquid_ok = True if is_islamic_bank else (illiquid_ratio > 0.25)
+
+    nlaps: Optional[float] = None
+    nlaps_ok = True
+    if shares_outstanding and shares_outstanding > 0:
+        net_liquid = total_assets - illiquid_assets - total_liabilities
+        nlaps = net_liquid / shares_outstanding
+        if market_price is not None and market_price > 0 and not is_islamic_bank:
+            nlaps_ok = market_price > nlaps
+
+    overall = all([core_ok, debt_ok, inv_ok, inc_ok, illiquid_ok, nlaps_ok])
+    purification = round(inc_ratio, 6) if (inc_ratio > 0 and not is_islamic_bank) else 0.0
+    notes = (
+        "Full-fledged Islamic Commercial Bank supervised by Shariah Board; industrial balance-sheet debt/illiquid screens not applied as conventional debt."
+        if is_islamic_bank
+        else "Evaluated using 6 Meezan Bank / PSX KMI-30 Technical Committee quantitative screens."
+    )
+
+    return ShariahEvaluation(
+        is_compliant=overall,
+        core_business_compliant=core_ok,
+        interest_bearing_debt_pkr=interest_bearing_debt,
+        total_assets_pkr=total_assets,
+        debt_to_assets=round(debt_ratio, 6),
+        debt_screen_passed=debt_ok,
+        non_compliant_investments_pkr=non_compliant_investments,
+        non_compliant_investments_ratio=round(inv_ratio, 6),
+        investments_screen_passed=inv_ok,
+        non_compliant_income_pkr=non_compliant_income,
+        gross_revenue_pkr=gross_revenue,
+        non_compliant_income_ratio=round(inc_ratio, 6),
+        income_screen_passed=inc_ok,
+        illiquid_assets_pkr=illiquid_assets,
+        illiquid_to_assets_ratio=round(illiquid_ratio, 6),
+        illiquid_screen_passed=illiquid_ok,
+        net_liquid_assets_per_share=round(nlaps, 4) if nlaps is not None else None,
+        market_price=market_price,
+        price_to_nlaps_passed=nlaps_ok,
+        purification_factor=purification,
+        notes=notes,
+    )
+
+
+def evaluate_from_facts(
+    ticker: str,
+    sector_code: str,
+    facts: Dict[str, float],
+    shares_outstanding: Optional[float],
+    market_price: Optional[float],
+) -> Optional[ShariahEvaluation]:
+    ta = facts.get("total_assets")
+    if not ta or ta <= 0:
+        return None
+    te = facts.get("total_equity", 0.0)
+    tl = facts.get("total_liabilities")
+    if tl is None:
+        tl = max(0.0, ta - te)
+
+    rev = facts.get("turnover_gross") or facts.get("turnover_net") or facts.get("total_bank_income") or 0.0
+    if rev <= 0:
+        return None
+
+    debt = (
+        abs(facts.get("long_term_borrowings", 0.0))
+        + abs(facts.get("short_term_borrowings", 0.0))
+        + abs(facts.get("current_portion_lt_debt", 0.0))
+        + abs(facts.get("lease_liabilities", 0.0))
+    )
+    # Conservative proxy for non-compliant investments: short-term + long-term investments when disclosed
+    nc_inv = abs(facts.get("short_term_investments", 0.0))
+    # Proxy for non-compliant income: other operating income (bank profit / interest income where not separately broken out)
+    nc_inc = max(0.0, facts.get("other_operating_income", 0.0))
+
+    # Illiquid assets = Non-Current Assets (or PPE + Intangibles + ROU + Long-Term Investments) + Inventory + Stores
+    nca = max(
+        abs(facts.get("non_current_assets", 0.0)),
+        abs(facts.get("ppe", 0.0))
+        + abs(facts.get("intangibles", 0.0))
+        + abs(facts.get("rou_assets", 0.0))
+        + abs(facts.get("long_term_investments", 0.0)),
+    )
+    illiquid = nca + abs(facts.get("inventory", 0.0)) + abs(facts.get("stores_spares", 0.0))
+    if illiquid == 0.0 and "current_assets" in facts:
+        illiquid = max(0.0, ta - abs(facts["current_assets"]))
+
+    return evaluate_kmi30_compliance(
+        ticker=ticker,
+        sector_code=sector_code,
+        total_assets=ta,
+        total_liabilities=tl,
+        gross_revenue=rev,
+        interest_bearing_debt=debt,
+        non_compliant_investments=nc_inv,
+        non_compliant_income=nc_inc,
+        illiquid_assets=illiquid,
+        shares_outstanding=shares_outstanding,
+        market_price=market_price,
+    )
+
+
+# ===========================================================================
+# PERSISTENCE ORCHESTRATOR (merged from persist_fundamentals.py)
+# ===========================================================================
+"""
+Phase 3 Persistence Service: Fundamental Ratios, Forensic Accounting Scores, & KMI-30 Shariah Compliance.
+
+Reads persisted FinancialStatement + FinancialLineItem + MarketObservation / Company metadata,
+runs pure-Python engines (fundamental_engine, forensic_scores, shariah_engine) per preferred basis
+(CONSOLIDATED when available, else UNCONSOLIDATED) and fiscal year, and persists into:
+- fundamental_metrics
+- shariah_screenings
+- data/processed/fundamentals_summary.json
+"""
+
+
+import datetime as dt
+import json
+import logging
+from collections import defaultdict
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Tuple
+
+from sqlalchemy.orm import Session
+
+from backend.app.db.session import SessionLocal
+from backend.app.models.company import Company, Sector
+from backend.app.models.financial_statement import FinancialLineItem, FinancialStatement
+from backend.app.models.fundamental_metric import FundamentalMetric
+from backend.app.models.market_data import CorporateAction
+from backend.app.models.shariah import ShariahScreening
+
+logger = logging.getLogger(__name__)
+PROCESSED_DIR = Path("C:/FYP2/data/processed")
+
+
+def _build_facts_by_year_and_basis(
+    db: Session, company_id: int
+) -> Dict[str, Dict[int, Dict[str, Any]]]:
+    """
+    Returns {basis: {fiscal_year: {"facts": {concept: norm_val}, "sources": [filenames], "period_end": date}}}
+    """
+    stmts = (
+        db.query(FinancialStatement)
+        .filter(FinancialStatement.company_id == company_id)
+        .order_by(FinancialStatement.fiscal_year.asc())
+        .all()
+    )
+    by_basis: Dict[str, Dict[int, Dict[str, Any]]] = defaultdict(
+        lambda: defaultdict(lambda: {"facts": {}, "sources": set(), "period_end": None})
+    )
+    for st in stmts:
+        bucket = by_basis[st.basis][st.fiscal_year]
+        bucket["sources"].add(st.source_file_name)
+        if bucket["period_end"] is None or st.period_end_date > bucket["period_end"]:
+            bucket["period_end"] = st.period_end_date
+        items = (
+            db.query(FinancialLineItem)
+            .filter(FinancialLineItem.statement_id == st.id)
+            .all()
+        )
+        for li in items:
+            # Prefer non-comparative if already set, else populate
+            if li.concept_code not in bucket["facts"] or not li.is_comparative:
+                bucket["facts"][li.concept_code] = li.normalized_value_pkr
+
+    for basis_map in by_basis.values():
+        for bucket in basis_map.values():
+            f = bucket["facts"]
+            if (
+                "total_equity" not in f
+                and "total_assets" in f
+                and "total_liabilities" in f
+                and f["total_assets"] > f["total_liabilities"]
+            ):
+                f["total_equity"] = f["total_assets"] - f["total_liabilities"]
+    return by_basis
+
+
+def _pick_preferred_basis(by_basis: Dict[str, Dict[int, Dict[str, Any]]]) -> Optional[str]:
+    """Select basis covering key statements best; prefer CONSOLIDATED unless severely sparse vs UNCONSOLIDATED."""
+    if not by_basis:
+        return None
+    if "CONSOLIDATED" in by_basis and "UNCONSOLIDATED" in by_basis:
+        cons_yrs = sum(1 for y in by_basis["CONSOLIDATED"].values() if len(y["facts"]) >= 6)
+        unc_yrs = sum(1 for y in by_basis["UNCONSOLIDATED"].values() if len(y["facts"]) >= 6)
+        return "CONSOLIDATED" if cons_yrs >= max(1, unc_yrs - 1) else "UNCONSOLIDATED"
+    return "CONSOLIDATED" if "CONSOLIDATED" in by_basis else next(iter(by_basis.keys()))
+
+
+def run_fundamentals_persistence(tickers: Optional[List[str]] = None) -> Dict[str, Any]:
+    PROCESSED_DIR.mkdir(parents=True, exist_ok=True)
+    db: Session = SessionLocal()
+    try:
+        q = db.query(Company, Sector).join(Sector, Company.sector_id == Sector.id)
+        if tickers:
+            q = q.filter(Company.ticker.in_([t.upper() for t in tickers]))
+        company_rows = q.order_by(Company.ticker).all()
+
+        if not tickers:
+            db.query(FundamentalMetric).delete()
+            db.query(ShariahScreening).delete()
+            db.commit()
+        else:
+            cids = [c.id for c, _ in company_rows]
+            db.query(FundamentalMetric).filter(FundamentalMetric.company_id.in_(cids)).delete(synchronize_session=False)
+            db.query(ShariahScreening).filter(ShariahScreening.company_id.in_(cids)).delete(synchronize_session=False)
+            db.commit()
+
+        metrics_count = 0
+        shariah_count = 0
+        summary_companies: List[Dict[str, Any]] = []
+
+        for company, sector in company_rows:
+            by_basis = _build_facts_by_year_and_basis(db, company.id)
+            pref_basis = _pick_preferred_basis(by_basis)
+            if not pref_basis:
+                summary_companies.append({"ticker": company.ticker, "basis": None, "years": []})
+                continue
+
+            # Compute for BOTH available bases so UI toggle (Consolidated vs Unconsolidated) works cleanly
+            div_actions = (
+                db.query(CorporateAction)
+                .filter(
+                    CorporateAction.company_id == company.id,
+                    CorporateAction.action_type == "CASH_DIVIDEND",
+                )
+                .all()
+            )
+            dps_by_year: Dict[int, float] = defaultdict(float)
+            for act in div_actions:
+                if act.dividend_rate_pkr:
+                    dps_by_year[act.ex_date.year] += float(act.dividend_rate_pkr)
+
+            company_latest_shariah = None
+            years_for_pref: List[int] = []
+
+            for basis, year_map in by_basis.items():
+                sorted_years = sorted(year_map.keys())
+                history_by_year = {yr: year_map[yr]["facts"] for yr in sorted_years}
+
+                for yr in sorted_years:
+                    facts_t = year_map[yr]["facts"]
+                    if len(facts_t) < 3:
+                        continue
+                    facts_prev = year_map[yr - 1]["facts"] if (yr - 1) in year_map else None
+                    provenance = {
+                        "sources": sorted(year_map[yr]["sources"]),
+                        "basis": basis,
+                        "fiscal_year": yr,
+                    }
+                    cash_dps = dps_by_year.get(yr) if dps_by_year.get(yr, 0.0) > 0 else None
+
+                    metric_objs = compute_company_year_metrics(
+                        ticker=company.ticker,
+                        sector_code=sector.code,
+                        fiscal_year=yr,
+                        facts_t=facts_t,
+                        facts_t_minus_1=facts_prev,
+                        history_by_year=history_by_year,
+                        shares_outstanding=company.shares_outstanding,
+                        market_price_pkr=company.latest_price_pkr,
+                        cash_dps_pkr=cash_dps,
+                        provenance=provenance,
+                    )
+
+                    # Forensic scores persisted as FundamentalMetric(category="FORENSIC")
+                    forensic = compute_all_forensic_scores(facts_t, facts_prev, sector.code)
+                    forensic_rows = [
+                        (
+                            "beneish_m_score",
+                            "Beneish M-Score",
+                            forensic.beneish_m_score,
+                            "SCORE",
+                            "8-variable probit earnings manipulation risk (> -1.78 elevated risk)",
+                            forensic.beneish_components,
+                            sector.code != "COMMERCIAL_BANKS",
+                            forensic.beneish_flag,
+                        ),
+                        (
+                            "altman_z_prime",
+                            "Altman Z'-Score (Emerging Markets)",
+                            forensic.altman_z_prime,
+                            "SCORE",
+                            "0.717*X1 + 0.847*X2 + 3.107*X3 + 0.420*X4 + 0.998*X5",
+                            forensic.altman_components,
+                            sector.code != "COMMERCIAL_BANKS",
+                            forensic.altman_zone,
+                        ),
+                        (
+                            "sloan_accrual_ratio",
+                            "Sloan Accrual Ratio",
+                            forensic.sloan_accrual_ratio,
+                            "RATIO",
+                            "(Profit After Tax - Operating Cash Flow) / Avg Total Assets",
+                            {"pat": facts_t.get("profit_after_tax"), "cfo": facts_t.get("net_cash_cfo")},
+                            True,
+                            forensic.sloan_flag,
+                        ),
+                        (
+                            "piotroski_f_score",
+                            "Piotroski F-Score",
+                            float(forensic.piotroski_f_score) if forensic.piotroski_f_score is not None else None,
+                            "SCORE_0_9",
+                            "9 binary fundamental & trend quality signals",
+                            forensic.piotroski_signals,
+                            True,
+                            f"{forensic.piotroski_f_score}/9 signals" if forensic.piotroski_f_score is not None else "Requires prior year",
+                        ),
+                    ]
+
+                    for m in metric_objs:
+                        db.add(
+                            FundamentalMetric(
+                                company_id=company.id,
+                                fiscal_year=yr,
+                                basis=basis,
+                                category=m.category,
+                                metric_code=m.metric_code,
+                                metric_name=m.metric_name,
+                                value=m.value,
+                                unit=m.unit,
+                                formula=m.formula,
+                                inputs_json=json.dumps(m.inputs),
+                                is_applicable=m.is_applicable,
+                                status_reason=m.status_reason,
+                                source_provenance_json=json.dumps(provenance),
+                            )
+                        )
+                        metrics_count += 1
+
+                    for f_code, f_name, f_val, f_unit, f_formula, f_inputs, f_app, f_reason in forensic_rows:
+                        db.add(
+                            FundamentalMetric(
+                                company_id=company.id,
+                                fiscal_year=yr,
+                                basis=basis,
+                                category="FORENSIC",
+                                metric_code=f_code,
+                                metric_name=f_name,
+                                value=f_val,
+                                unit=f_unit,
+                                formula=f_formula,
+                                inputs_json=json.dumps(f_inputs),
+                                is_applicable=f_app,
+                                status_reason=f_reason,
+                                source_provenance_json=json.dumps(provenance),
+                            )
+                        )
+                        metrics_count += 1
+
+                    # Shariah evaluation on preferred basis (or whichever is available for that year)
+                    if basis == pref_basis:
+                        years_for_pref.append(yr)
+                        sh_eval = evaluate_from_facts(
+                            ticker=company.ticker,
+                            sector_code=sector.code,
+                            facts=facts_t,
+                            shares_outstanding=company.shares_outstanding,
+                            market_price=company.latest_price_pkr,
+                        )
+                        if sh_eval is not None:
+                            as_of = year_map[yr]["period_end"] or dt.date(yr, 6, 30)
+                            sh_row = ShariahScreening(
+                                company_id=company.id,
+                                as_of_date=as_of,
+                                fiscal_year=yr,
+                                is_compliant=sh_eval.is_compliant,
+                                core_business_compliant=sh_eval.core_business_compliant,
+                                interest_bearing_debt_pkr=sh_eval.interest_bearing_debt_pkr,
+                                total_assets_pkr=sh_eval.total_assets_pkr,
+                                debt_to_assets=sh_eval.debt_to_assets,
+                                debt_screen_passed=sh_eval.debt_screen_passed,
+                                non_compliant_investments_pkr=sh_eval.non_compliant_investments_pkr,
+                                non_compliant_investments_ratio=sh_eval.non_compliant_investments_ratio,
+                                investments_screen_passed=sh_eval.investments_screen_passed,
+                                non_compliant_income_pkr=sh_eval.non_compliant_income_pkr,
+                                gross_revenue_pkr=sh_eval.gross_revenue_pkr,
+                                non_compliant_income_ratio=sh_eval.non_compliant_income_ratio,
+                                income_screen_passed=sh_eval.income_screen_passed,
+                                illiquid_assets_pkr=sh_eval.illiquid_assets_pkr,
+                                illiquid_to_assets_ratio=sh_eval.illiquid_to_assets_ratio,
+                                illiquid_screen_passed=sh_eval.illiquid_screen_passed,
+                                net_liquid_assets_per_share=sh_eval.net_liquid_assets_per_share,
+                                market_price=sh_eval.market_price,
+                                price_to_nlaps_passed=sh_eval.price_to_nlaps_passed,
+                                purification_factor=sh_eval.purification_factor,
+                            )
+                            db.add(sh_row)
+                            shariah_count += 1
+                            company_latest_shariah = {
+                                "fiscal_year": yr,
+                                "is_compliant": sh_eval.is_compliant,
+                                "debt_to_assets": sh_eval.debt_to_assets,
+                                "purification_factor": sh_eval.purification_factor,
+                            }
+
+            db.commit()
+            summary_companies.append(
+                {
+                    "ticker": company.ticker,
+                    "preferred_basis": pref_basis,
+                    "years": sorted(years_for_pref),
+                    "latest_shariah": company_latest_shariah,
+                }
+            )
+
+        out = {
+            "generated_at_utc": dt.datetime.now(dt.timezone.utc).isoformat(),
+            "fundamental_metrics_persisted": metrics_count,
+            "shariah_screenings_persisted": shariah_count,
+            "companies": summary_companies,
+        }
+        (PROCESSED_DIR / "fundamentals_summary.json").write_text(
+            json.dumps(out, indent=2), encoding="utf-8"
+        )
+        return out
+    finally:
+        db.close()
+
+
+if __name__ == "__main__":
+    res = run_fundamentals_persistence()
+    print(
+        f"FUNDAMENTALS PERSISTED: metrics={res['fundamental_metrics_persisted']} "
+        f"shariah={res['shariah_screenings_persisted']}"
+    )

@@ -1,0 +1,448 @@
+{
+  "schema_version": "1.0.0",
+  "description": "PSX KMI-30 Phase 5 Golden-Dataset Fixture across 9 audited spotlight companies.",
+  "tolerances": {
+    "native_rtol": 0.0001,
+    "native_abs_tol_thousands": 1000.0,
+    "native_abs_tol_units": 1.0,
+    "ocr_rtol": 0.0005,
+    "per_share_abs_tol": 0.02,
+    "bs_identity_rtol": 0.001,
+    "cf_continuity_rtol": 0.005
+  },
+  "companies": [
+    {
+      "ticker": "SAZEW",
+      "sector": "AUTOMOBILE_ASSEMBLER",
+      "statements": [
+        {
+          "fiscal_year": 2026,
+          "basis": "UNCONSOLIDATED",
+          "statement_type": "BS",
+          "reporting_scale": 1.0,
+          "extraction_method": "PYMUPDF_COORDS",
+          "validation_status": "VERIFIED",
+          "is_ocr": false,
+          "items": {
+            "total_assets": 81654298337.0,
+            "total_equity": 43015563450.0,
+            "total_liabilities": 38638734887.0
+          },
+          "raw_text_guards": {
+            "total_assets": "81,654.298,337"
+          }
+        },
+        {
+          "fiscal_year": 2026,
+          "basis": "UNCONSOLIDATED",
+          "statement_type": "PL",
+          "reporting_scale": 1.0,
+          "extraction_method": "PYMUPDF_COORDS",
+          "validation_status": "VERIFIED",
+          "is_ocr": false,
+          "items": {
+            "turnover_net": 191715353728.0,
+            "income_tax": -15040909325.0,
+            "profit_after_tax": 23604642851.0,
+            "eps_basic": 390.51
+          }
+        },
+        {
+          "fiscal_year": 2026,
+          "basis": "UNCONSOLIDATED",
+          "statement_type": "CF",
+          "reporting_scale": 1.0,
+          "extraction_method": "PYMUPDF_COORDS",
+          "validation_status": "VERIFIED",
+          "is_ocr": false,
+          "items": {
+            "net_cash_cfo": 9598486460.0
+          }
+        }
+      ],
+      "guards": [
+        "raw_value_text_preserved",
+        "taxation_not_pre_tax",
+        "bs_identity_under_0_1pct"
+      ]
+    },
+    {
+      "ticker": "CPHL",
+      "sector": "PHARMACEUTICALS",
+      "statements": [
+        {
+          "fiscal_year": 2026,
+          "basis": "CONSOLIDATED",
+          "statement_type": "BS",
+          "reporting_scale": 1.0,
+          "extraction_method": "PYMUPDF_COORDS",
+          "validation_status": "VERIFIED",
+          "is_ocr": false,
+          "items": {
+            "total_assets": 18260053949.0,
+            "total_equity": 10833916949.0,
+            "total_liabilities": 7426137001.0
+          }
+        },
+        {
+          "fiscal_year": 2026,
+          "basis": "CONSOLIDATED",
+          "statement_type": "PL",
+          "reporting_scale": 1.0,
+          "extraction_method": "PYMUPDF_COORDS",
+          "validation_status": "VERIFIED",
+          "is_ocr": false,
+          "items": {
+            "turnover_net": 14075802871.0,
+            "profit_after_tax": 790333542.0,
+            "eps_basic": 3.46
+          }
+        },
+        {
+          "fiscal_year": 2026,
+          "basis": "CONSOLIDATED",
+          "statement_type": "CF",
+          "reporting_scale": 1.0,
+          "extraction_method": "PYMUPDF_COORDS",
+          "validation_status": "VERIFIED",
+          "is_ocr": false,
+          "items": {
+            "depreciation_amortisation": 206042675.0,
+            "net_cash_cfo": 162057832.0
+          }
+        }
+      ],
+      "guards": [
+        "liab_ne_assets",
+        "cf_scale_1_0_da_under_1b",
+        "ev_ebitda_passes_da_sanity"
+      ]
+    },
+    {
+      "ticker": "SSGC",
+      "sector": "GAS_UTILITIES",
+      "statements": [
+        {
+          "fiscal_year": 2025,
+          "basis": "CONSOLIDATED",
+          "statement_type": "BS",
+          "reporting_scale": 1000.0,
+          "extraction_method": "TESSERACT_OCR_V5",
+          "validation_status": "VERIFIED",
+          "is_ocr": true,
+          "items": {
+            "total_assets": 1121891828000.0,
+            "total_equity": 12147219000.0,
+            "total_liabilities": 1109744609000.0
+          }
+        },
+        {
+          "fiscal_year": 2025,
+          "basis": "UNCONSOLIDATED",
+          "statement_type": "PL",
+          "reporting_scale": 1000.0,
+          "extraction_method": "PYMUPDF_COORDS",
+          "validation_status": "VERIFIED",
+          "is_ocr": false,
+          "items": {
+            "turnover_net": 439329021000.0,
+            "levy_final_tax": -4402530000.0,
+            "profit_after_tax": 2689308000.0,
+            "eps_basic": 3.05
+          }
+        }
+      ],
+      "guards": [
+        "c_bs_scale_1000",
+        "ocr_fallback_triggered",
+        "circular_debt_haircut_gt_0"
+      ]
+    },
+    {
+      "ticker": "MLCF",
+      "sector": "CEMENT",
+      "statements": [
+        {
+          "fiscal_year": 2026,
+          "basis": "CONSOLIDATED",
+          "statement_type": "BS",
+          "reporting_scale": 1000.0,
+          "extraction_method": "PYMUPDF_COORDS",
+          "validation_status": "VERIFIED",
+          "is_ocr": false,
+          "items": {
+            "total_assets": 242369341000.0,
+            "total_equity": 94204867000.0,
+            "revaluation_reserve": 5822557000.0
+          }
+        },
+        {
+          "fiscal_year": 2026,
+          "basis": "CONSOLIDATED",
+          "statement_type": "PL",
+          "reporting_scale": 1000.0,
+          "extraction_method": "PYMUPDF_COORDS",
+          "validation_status": "VERIFIED",
+          "is_ocr": false,
+          "items": {
+            "turnover_net": 85145871000.0,
+            "levy_final_tax": -138964000.0,
+            "income_tax": -7395408000.0,
+            "profit_after_tax": 12564675000.0
+          }
+        },
+        {
+          "fiscal_year": 2026,
+          "basis": "CONSOLIDATED",
+          "statement_type": "CF",
+          "reporting_scale": 1000.0,
+          "extraction_method": "PYMUPDF_COORDS",
+          "validation_status": "VERIFIED",
+          "is_ocr": false,
+          "items": {
+            "net_cash_cfo": 20204959000.0
+          }
+        }
+      ],
+      "guards": [
+        "equity_not_15b",
+        "reval_reserve_not_ppe",
+        "two_page_bs_merged_verified",
+        "ddm_disabled_weights_sum_1"
+      ]
+    },
+    {
+      "ticker": "FFC",
+      "sector": "FERTILIZER",
+      "statements": [
+        {
+          "fiscal_year": 2025,
+          "basis": "CONSOLIDATED",
+          "statement_type": "BS",
+          "reporting_scale": 1000.0,
+          "extraction_method": "PYMUPDF_COORDS",
+          "validation_status": "VERIFIED",
+          "is_ocr": false,
+          "items": {
+            "total_assets": 613298162000.0,
+            "total_equity": 264804952000.0,
+            "total_liabilities": 348493210000.0,
+            "current_portion_lt_debt": 11636683000.0
+          }
+        },
+        {
+          "fiscal_year": 2025,
+          "basis": "CONSOLIDATED",
+          "statement_type": "PL",
+          "reporting_scale": 1000.0,
+          "extraction_method": "PYMUPDF_COORDS",
+          "validation_status": "VERIFIED",
+          "is_ocr": false,
+          "items": {
+            "turnover_net": 483807560000.0,
+            "operating_profit_ebit": 110794512000.0,
+            "profit_after_tax": 84946307000.0,
+            "eps_basic": 58.44
+          }
+        }
+      ],
+      "guards": [
+        "equity_not_193_08b",
+        "curr_lt_debt_and_ebit_present",
+        "levy_plus_income_tax_t_eff"
+      ]
+    },
+    {
+      "ticker": "PSO",
+      "sector": "OMC",
+      "statements": [
+        {
+          "fiscal_year": 2026,
+          "basis": "CONSOLIDATED",
+          "statement_type": "BS",
+          "reporting_scale": 1000.0,
+          "extraction_method": "PYMUPDF_COORDS",
+          "validation_status": "VERIFIED",
+          "is_ocr": false,
+          "items": {
+            "total_assets": 1090408977000.0,
+            "total_equity": 290397369000.0,
+            "total_liabilities": 800011608000.0
+          }
+        },
+        {
+          "fiscal_year": 2026,
+          "basis": "CONSOLIDATED",
+          "statement_type": "PL",
+          "reporting_scale": 1000.0,
+          "extraction_method": "PYMUPDF_COORDS",
+          "validation_status": "VERIFIED",
+          "is_ocr": false,
+          "items": {
+            "turnover_net": 3212350950000.0,
+            "gross_profit": 133247483000.0,
+            "levy_final_tax": -7251819000.0,
+            "income_tax": -40219616000.0,
+            "profit_after_tax": 31581820000.0,
+            "eps_basic": 54.29
+          }
+        }
+      ],
+      "guards": [
+        "six_years_pl_verified",
+        "total_equity_captured_bs",
+        "circular_debt_reported_in_valuation"
+      ]
+    },
+    {
+      "ticker": "PPL",
+      "sector": "E_AND_P",
+      "statements": [
+        {
+          "fiscal_year": 2026,
+          "basis": "CONSOLIDATED",
+          "statement_type": "BS",
+          "reporting_scale": 1000.0,
+          "extraction_method": "PYMUPDF_COORDS",
+          "validation_status": "VERIFIED",
+          "is_ocr": false,
+          "items": {
+            "total_assets": 1025259548000.0,
+            "total_equity": 777764656000.0,
+            "total_liabilities": 247494892000.0
+          }
+        },
+        {
+          "fiscal_year": 2026,
+          "basis": "CONSOLIDATED",
+          "statement_type": "PL",
+          "reporting_scale": 1000.0,
+          "extraction_method": "PYMUPDF_COORDS",
+          "validation_status": "VERIFIED",
+          "is_ocr": false,
+          "items": {
+            "turnover_net": 266305532000.0,
+            "gross_profit": 160156685000.0,
+            "profit_after_tax": 97681091000.0
+          }
+        },
+        {
+          "fiscal_year": 2026,
+          "basis": "CONSOLIDATED",
+          "statement_type": "CF",
+          "reporting_scale": 1000.0,
+          "extraction_method": "PYMUPDF_COORDS",
+          "validation_status": "VERIFIED",
+          "is_ocr": false,
+          "items": {
+            "net_cash_cfo": 106349978000.0
+          }
+        }
+      ],
+      "guards": [
+        "two_up_spreads_all_verified",
+        "ep_operating_expenses_in_gp"
+      ]
+    },
+    {
+      "ticker": "HCAR",
+      "sector": "AUTOMOBILE_ASSEMBLER",
+      "statements": [
+        {
+          "fiscal_year": 2026,
+          "basis": "UNCONSOLIDATED",
+          "statement_type": "BS",
+          "reporting_scale": 1000.0,
+          "extraction_method": "PYMUPDF_COORDS",
+          "validation_status": "VERIFIED",
+          "is_ocr": false,
+          "items": {
+            "total_assets": 59110843000.0,
+            "total_equity": 25438047000.0,
+            "total_liabilities": 33672796000.0
+          }
+        },
+        {
+          "fiscal_year": 2026,
+          "basis": "UNCONSOLIDATED",
+          "statement_type": "PL",
+          "reporting_scale": 1000.0,
+          "extraction_method": "PYMUPDF_COORDS",
+          "validation_status": "VERIFIED",
+          "is_ocr": false,
+          "items": {
+            "turnover_net": 122283173000.0,
+            "profit_after_tax": 3233703000.0,
+            "eps_basic": 22.64
+          }
+        },
+        {
+          "fiscal_year": 2026,
+          "basis": "UNCONSOLIDATED",
+          "statement_type": "CF",
+          "reporting_scale": 1000.0,
+          "extraction_method": "PYMUPDF_COORDS",
+          "validation_status": "VERIFIED",
+          "is_ocr": false,
+          "items": {
+            "net_cash_cfo": -1929523000.0
+          }
+        }
+      ],
+      "guards": [
+        "graphic_header_fy2026_verified"
+      ]
+    },
+    {
+      "ticker": "MEBL",
+      "sector": "COMMERCIAL_BANKS",
+      "statements": [
+        {
+          "fiscal_year": 2025,
+          "basis": "CONSOLIDATED",
+          "statement_type": "BS",
+          "reporting_scale": 1000.0,
+          "extraction_method": "PYMUPDF_COORDS",
+          "validation_status": "VERIFIED",
+          "is_ocr": false,
+          "items": {
+            "total_assets": 4819935454000.0,
+            "total_equity": 288198065000.0,
+            "total_liabilities": 4531737389000.0
+          }
+        },
+        {
+          "fiscal_year": 2025,
+          "basis": "CONSOLIDATED",
+          "statement_type": "PL",
+          "reporting_scale": 1000.0,
+          "extraction_method": "PYMUPDF_COORDS",
+          "validation_status": "VERIFIED",
+          "is_ocr": false,
+          "items": {
+            "profit_before_tax": 200298738000.0,
+            "profit_after_tax": 92178462000.0,
+            "eps_basic": 50.47
+          }
+        },
+        {
+          "fiscal_year": 2025,
+          "basis": "CONSOLIDATED",
+          "statement_type": "CF",
+          "reporting_scale": 1000.0,
+          "extraction_method": "PYMUPDF_COORDS",
+          "validation_status": "VERIFIED",
+          "is_ocr": false,
+          "items": {
+            "net_cash_cfo": 884642978000.0
+          }
+        }
+      ],
+      "guards": [
+        "bank_specific_validation",
+        "u_pl_2020_2023_scale_1000",
+        "bank_rim_pb_ddm_only"
+      ]
+    }
+  ]
+}

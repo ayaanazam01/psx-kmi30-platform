@@ -1,0 +1,22 @@
+# Exclude large raw PDFs, legacy OCR, frontend, and local dev artifacts from Railway backend upload
+Reports/
+ocr/
+frontend/
+logs/
+.git/
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+__pycache__/
+*.pyc
+.env
+.env.*
+data/extracted/
+data/normalized/
+data/raw/reports/
+data/inbox/
+data/quarantine/
+node_modules/
+dist/

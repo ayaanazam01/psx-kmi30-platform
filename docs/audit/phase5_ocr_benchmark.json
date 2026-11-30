@@ -1,0 +1,259 @@
+{
+  "generated_at_utc": "2026-11-29T18:08:17.130406+00:00",
+  "by_extraction_method": {
+    "PYMUPDF_COORDS": {
+      "VERIFIED": 602,
+      "REVIEW_REQUIRED": 72,
+      "REJECTED": 154,
+      "TOTAL": 828
+    },
+    "TESSERACT_OCR_V5": {
+      "VERIFIED": 6,
+      "REVIEW_REQUIRED": 4,
+      "REJECTED": 21,
+      "TOTAL": 31
+    }
+  },
+  "golden_accuracy": [
+    {
+      "ticker": "SAZEW",
+      "fy": 2026,
+      "basis": "UNCONSOLIDATED",
+      "stmt": "BS",
+      "method": "PYMUPDF_COORDS",
+      "status": "VERIFIED",
+      "items_checked": 3,
+      "max_rel_error": 0.0
+    },
+    {
+      "ticker": "SAZEW",
+      "fy": 2026,
+      "basis": "UNCONSOLIDATED",
+      "stmt": "PL",
+      "method": "PYMUPDF_COORDS",
+      "status": "VERIFIED",
+      "items_checked": 4,
+      "max_rel_error": 0.0
+    },
+    {
+      "ticker": "SAZEW",
+      "fy": 2026,
+      "basis": "UNCONSOLIDATED",
+      "stmt": "CF",
+      "method": "PYMUPDF_COORDS",
+      "status": "VERIFIED",
+      "items_checked": 1,
+      "max_rel_error": 0.0
+    },
+    {
+      "ticker": "CPHL",
+      "fy": 2026,
+      "basis": "CONSOLIDATED",
+      "stmt": "BS",
+      "method": "PYMUPDF_COORDS",
+      "status": "VERIFIED",
+      "items_checked": 3,
+      "max_rel_error": 0.0
+    },
+    {
+      "ticker": "CPHL",
+      "fy": 2026,
+      "basis": "CONSOLIDATED",
+      "stmt": "PL",
+      "method": "PYMUPDF_COORDS",
+      "status": "VERIFIED",
+      "items_checked": 3,
+      "max_rel_error": 0.0
+    },
+    {
+      "ticker": "CPHL",
+      "fy": 2026,
+      "basis": "CONSOLIDATED",
+      "stmt": "CF",
+      "method": "PYMUPDF_COORDS",
+      "status": "VERIFIED",
+      "items_checked": 2,
+      "max_rel_error": 0.0
+    },
+    {
+      "ticker": "SSGC",
+      "fy": 2025,
+      "basis": "CONSOLIDATED",
+      "stmt": "BS",
+      "method": "TESSERACT_OCR_V5",
+      "status": "VERIFIED",
+      "items_checked": 3,
+      "max_rel_error": 0.0
+    },
+    {
+      "ticker": "SSGC",
+      "fy": 2025,
+      "basis": "UNCONSOLIDATED",
+      "stmt": "PL",
+      "method": "PYMUPDF_COORDS",
+      "status": "VERIFIED",
+      "items_checked": 4,
+      "max_rel_error": 0.0
+    },
+    {
+      "ticker": "MLCF",
+      "fy": 2026,
+      "basis": "CONSOLIDATED",
+      "stmt": "BS",
+      "method": "PYMUPDF_COORDS",
+      "status": "VERIFIED",
+      "items_checked": 3,
+      "max_rel_error": 0.0
+    },
+    {
+      "ticker": "MLCF",
+      "fy": 2026,
+      "basis": "CONSOLIDATED",
+      "stmt": "PL",
+      "method": "PYMUPDF_COORDS",
+      "status": "VERIFIED",
+      "items_checked": 4,
+      "max_rel_error": 0.0
+    },
+    {
+      "ticker": "MLCF",
+      "fy": 2026,
+      "basis": "CONSOLIDATED",
+      "stmt": "CF",
+      "method": "PYMUPDF_COORDS",
+      "status": "VERIFIED",
+      "items_checked": 1,
+      "max_rel_error": 0.0
+    },
+    {
+      "ticker": "FFC",
+      "fy": 2025,
+      "basis": "CONSOLIDATED",
+      "stmt": "BS",
+      "method": "PYMUPDF_COORDS",
+      "status": "VERIFIED",
+      "items_checked": 4,
+      "max_rel_error": 0.0
+    },
+    {
+      "ticker": "FFC",
+      "fy": 2025,
+      "basis": "CONSOLIDATED",
+      "stmt": "PL",
+      "method": "PYMUPDF_COORDS",
+      "status": "VERIFIED",
+      "items_checked": 4,
+      "max_rel_error": 0.0
+    },
+    {
+      "ticker": "PSO",
+      "fy": 2026,
+      "basis": "CONSOLIDATED",
+      "stmt": "BS",
+      "method": "PYMUPDF_COORDS",
+      "status": "VERIFIED",
+      "items_checked": 3,
+      "max_rel_error": 0.0
+    },
+    {
+      "ticker": "PSO",
+      "fy": 2026,
+      "basis": "CONSOLIDATED",
+      "stmt": "PL",
+      "method": "PYMUPDF_COORDS",
+      "status": "VERIFIED",
+      "items_checked": 6,
+      "max_rel_error": 0.0
+    },
+    {
+      "ticker": "PPL",
+      "fy": 2026,
+      "basis": "CONSOLIDATED",
+      "stmt": "BS",
+      "method": "PYMUPDF_COORDS",
+      "status": "VERIFIED",
+      "items_checked": 3,
+      "max_rel_error": 0.0
+    },
+    {
+      "ticker": "PPL",
+      "fy": 2026,
+      "basis": "CONSOLIDATED",
+      "stmt": "PL",
+      "method": "PYMUPDF_COORDS",
+      "status": "VERIFIED",
+      "items_checked": 3,
+      "max_rel_error": 0.0
+    },
+    {
+      "ticker": "PPL",
+      "fy": 2026,
+      "basis": "CONSOLIDATED",
+      "stmt": "CF",
+      "method": "PYMUPDF_COORDS",
+      "status": "VERIFIED",
+      "items_checked": 1,
+      "max_rel_error": 0.0
+    },
+    {
+      "ticker": "HCAR",
+      "fy": 2026,
+      "basis": "UNCONSOLIDATED",
+      "stmt": "BS",
+      "method": "PYMUPDF_COORDS",
+      "status": "VERIFIED",
+      "items_checked": 3,
+      "max_rel_error": 0.0
+    },
+    {
+      "ticker": "HCAR",
+      "fy": 2026,
+      "basis": "UNCONSOLIDATED",
+      "stmt": "PL",
+      "method": "PYMUPDF_COORDS",
+      "status": "VERIFIED",
+      "items_checked": 3,
+      "max_rel_error": 0.0
+    },
+    {
+      "ticker": "HCAR",
+      "fy": 2026,
+      "basis": "UNCONSOLIDATED",
+      "stmt": "CF",
+      "method": "PYMUPDF_COORDS",
+      "status": "VERIFIED",
+      "items_checked": 1,
+      "max_rel_error": 0.0
+    },
+    {
+      "ticker": "MEBL",
+      "fy": 2025,
+      "basis": "CONSOLIDATED",
+      "stmt": "BS",
+      "method": "PYMUPDF_COORDS",
+      "status": "VERIFIED",
+      "items_checked": 3,
+      "max_rel_error": 0.0
+    },
+    {
+      "ticker": "MEBL",
+      "fy": 2025,
+      "basis": "CONSOLIDATED",
+      "stmt": "PL",
+      "method": "PYMUPDF_COORDS",
+      "status": "VERIFIED",
+      "items_checked": 3,
+      "max_rel_error": 0.0
+    },
+    {
+      "ticker": "MEBL",
+      "fy": 2025,
+      "basis": "CONSOLIDATED",
+      "stmt": "CF",
+      "method": "PYMUPDF_COORDS",
+      "status": "VERIFIED",
+      "items_checked": 1,
+      "max_rel_error": 0.0
+    }
+  ]
+}

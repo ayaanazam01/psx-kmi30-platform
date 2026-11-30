@@ -1,0 +1,95 @@
+{
+  "generated_at_utc": "2026-11-29T18:08:17.130406+00:00",
+  "comparisons": [
+    {
+      "ticker": "SAZEW",
+      "fy_scope": "FY2026 U",
+      "bug_summary": "Dot-for-comma typo on Total Assets (81,654.30 PKR); PL tax matched PBT (38.65B); PAT off by 1,000x",
+      "before_metric": "Assets=81,654.30; Tax=38.65B; PAT=23.60M",
+      "after_metric": "Assets=81.65B; Tax=-15.04B; PAT=23.60B",
+      "before_fv": 830.56,
+      "after_fv": 1383.5,
+      "price": 1486.81
+    },
+    {
+      "ticker": "CPHL",
+      "fy_scope": "FY2026 C",
+      "bug_summary": "Grand Total Equity & Liabilities mapped as Total Liabilities (TL==TA=18.26B); CF D&A over-scaled 1,000x to 206.04B inflating DCF",
+      "before_metric": "Liab=18.26B; D&A=206.04B",
+      "after_metric": "Liab=7.43B; D&A=206.04M",
+      "before_fv": 700.2,
+      "after_fv": 36.81,
+      "price": 63.42
+    },
+    {
+      "ticker": "SSGC",
+      "fy_scope": "FY2025 C/U",
+      "bug_summary": "Garbled CMap PDF caused C:BS 1,000x under-scaling (1.12B vs 1,121.89B) and U:PL pre-levy PBT mapped as taxation; circular debt unmodeled",
+      "before_metric": "C:Assets=1.12B; U:Tax=7.10B",
+      "after_metric": "C:Assets=1,121.89B (OCR); U:Levy=-4.40B; CD HC=PKR 19.99",
+      "before_fv": 34.81,
+      "after_fv": 7.92,
+      "price": 23.82
+    },
+    {
+      "ticker": "MLCF",
+      "fy_scope": "FY2026 C",
+      "bug_summary": "Authorized capital (15B) captured as Total Equity; TL==TA; PBLT captured as taxation; DDM evaluated without dividends",
+      "before_metric": "Equity=15.00B; Tax=20.10B",
+      "after_metric": "Equity=94.20B; Levy+Tax=-138.96M/-7.40B",
+      "before_fv": 44.48,
+      "after_fv": 163.22,
+      "price": 103.93
+    },
+    {
+      "ticker": "FFC",
+      "fy_scope": "FY2025 C",
+      "bug_summary": "Revenue reserves (193.08B) captured instead of Total Equity (264.80B); missing current_portion_lt_debt & EBIT",
+      "before_metric": "Equity=193.08B; EBIT=Missing; CurrLTD=Missing",
+      "after_metric": "Equity=264.80B; EBIT=110.79B; CurrLTD=11.64B",
+      "before_fv": 389.45,
+      "after_fv": 341.52,
+      "price": 569.12
+    },
+    {
+      "ticker": "PSO",
+      "fy_scope": "FY2026 C",
+      "bug_summary": "Consolidated FY2026 PL & CF lines completely missing; BS total_equity missing on multi-page unconsolidated/consolidated spreads",
+      "before_metric": "C:PL=Missing; C:CF=Empty",
+      "after_metric": "C:Rev=3,212.35B; C:PAT=31.58B; 6Y PL VERIFIED",
+      "before_fv": 408.26,
+      "after_fv": 244.12,
+      "price": 368.94
+    },
+    {
+      "ticker": "PPL",
+      "fy_scope": "FY2026 C",
+      "bug_summary": "2-up landscape spreads dropped C:PL and C:CF; E&P Operating expenses excluded from Gross Profit check",
+      "before_metric": "C:PL=Missing; C:CF=Missing",
+      "after_metric": "C:Rev=266.31B; C:PAT=97.68B; C:CFO=106.35B",
+      "before_fv": 120.87,
+      "after_fv": 244.36,
+      "price": 226.07
+    },
+    {
+      "ticker": "HCAR",
+      "fy_scope": "FY2026 U",
+      "bug_summary": "Graphic-header FY2026 PDF yielded 0 statements, forcing stale valuation fallback",
+      "before_metric": "FY2026=0 statements extracted",
+      "after_metric": "Assets=59.11B; Rev=122.28B; PAT=3.23B (3/3 VERIFIED)",
+      "before_fv": 79.12,
+      "after_fv": 164.45,
+      "price": 205.26
+    },
+    {
+      "ticker": "MEBL",
+      "fy_scope": "FY2025 C",
+      "bug_summary": "NII (252.45B) mapped as PAT; U:PL 2020-2023 scale=1M clash; valued via corporate FCFF/EV-EBITDA instead of Bank RIM/P-B/DDM",
+      "before_metric": "PAT=252.45B; Equity=Missing; Model=FCFF/Corporate",
+      "after_metric": "PAT=92.18B; Equity=288.20B; Model=RIM(55%)+PB(30%)+DDM(15%)",
+      "before_fv": 213.58,
+      "after_fv": 227.15,
+      "price": 556.25
+    }
+  ]
+}

@@ -1,0 +1,78 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+env/
+venv/
+ENV/
+.venv/
+build/
+develop-eggs/
+dist/
+downloads/
+eggs/
+.eggs/
+lib/
+lib64/
+parts/
+sdist/
+var/
+wheels/
+*.egg-info/
+.installed.cfg
+*.egg
+
+# Database & Persistent Stores
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+
+# Node / Frontend
+node_modules/
+frontend/dist/
+frontend/node_modules/
+.npm
+.eslintcache
+
+# Logs & Caches
+logs/*
+!logs/.gitkeep
+*.log
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Sensitive files & Credentials
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+*.crt
+*credentials*.json
+*secret*.json
+
+# Vercel & Deployment Staging
+.vercel/
+.vercel_backend/
+frontend/.vercel/
+
+# Large Raw PDFs, OCR, Extraction & Processing Artifacts
+Reports/
+/ocr/
+data/raw/reports/
+data/inbox/
+data/extracted/
+data/normalized/
+data/processed/
+data/exports/
+data/quarantine/
+data/staged/

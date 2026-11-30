@@ -1,0 +1,1862 @@
+{
+  "source": "Pakistan Stock Exchange Data Portal (https://dps.psx.com.pk)",
+  "retrieved_at_utc": "2026-11-15T06:06:26.604106+00:00",
+  "companies": {
+    "AIRLINK": {
+      "ticker": "AIRLINK",
+      "quote_close_pkr": 113.56,
+      "quote_date": "2026-11-13",
+      "psx_sector_text": null,
+      "shares_outstanding": 395269231.0,
+      "free_float_shares": 118580769.0,
+      "free_float_pct": 30.0,
+      "face_value_pkr": 10.0,
+      "market_cap_pkr": 44886773870.0,
+      "pe_ttm": 9.08,
+      "annual_summary": {
+        "2026": {
+          "Sales": 60083494.0,
+          "EPS": 9.01
+        },
+        "2025": {
+          "Sales": 56135421.0,
+          "EPS": 8.76
+        },
+        "2024": {
+          "Sales": 56282419.0,
+          "EPS": 7.74
+        },
+        "2023": {
+          "Sales": 21503905.0,
+          "EPS": 2.33
+        }
+      },
+      "ratio_summary": {
+        "2026": {
+          "Gross Profit Margin (%)": 14.27,
+          "Net Profit Margin (%)": 5.92,
+          "EPS Growth (%)": 2.85,
+          "PEG": 6.1
+        },
+        "2025": {
+          "Gross Profit Margin (%)": 12.22,
+          "Net Profit Margin (%)": 6.19,
+          "EPS Growth (%)": 13.18,
+          "PEG": 1.32
+        },
+        "2024": {
+          "Gross Profit Margin (%)": 10.36,
+          "Net Profit Margin (%)": 5.68,
+          "EPS Growth (%)": 231.9,
+          "PEG": 0.05
+        },
+        "2023": {
+          "Gross Profit Margin (%)": 10.61,
+          "Net Profit Margin (%)": 4.16,
+          "EPS Growth (%)": -45.77,
+          "PEG": -0.19
+        }
+      },
+      "source_url": "https://dps.psx.com.pk/company/AIRLINK",
+      "source_html_sha256": "93e4bcd9745ff8839f8e7b0d783f7095e8fe847cfeda2a4dc68334508eaebcde"
+    },
+    "ATRL": {
+      "ticker": "ATRL",
+      "quote_close_pkr": 963.89,
+      "quote_date": "2026-11-13",
+      "psx_sector_text": null,
+      "shares_outstanding": 106616250.0,
+      "free_float_shares": 42646500.0,
+      "free_float_pct": 40.0,
+      "face_value_pkr": 10.0,
+      "market_cap_pkr": 102766337210.0,
+      "pe_ttm": 2.62,
+      "annual_summary": {
+        "2026": {
+          "Sales": 341588520.0,
+          "Profit after Taxation": 22103325.0,
+          "EPS": 207.32
+        },
+        "2025": {
+          "Sales": 301329807.0,
+          "Profit after Taxation": 11972065.0,
+          "EPS": 112.3
+        },
+        "2024": {
+          "Sales": 382916673.0,
+          "Profit after Taxation": 25243861.0,
+          "EPS": 236.76
+        },
+        "2023": {
+          "Sales": 369221549.0,
+          "Profit after Taxation": 29225232.0,
+          "EPS": 274.12
+        }
+      },
+      "ratio_summary": {
+        "2026": {
+          "Gross Profit Margin (%)": 9.16,
+          "Net Profit Margin (%)": 6.47,
+          "EPS Growth (%)": 84.61,
+          "PEG": 0.05
+        },
+        "2025": {
+          "Gross Profit Margin (%)": 3.23,
+          "Net Profit Margin (%)": 3.97,
+          "EPS Growth (%)": -52.57,
+          "PEG": -0.12
+        },
+        "2024": {
+          "Gross Profit Margin (%)": 7.52,
+          "Net Profit Margin (%)": 6.59,
+          "EPS Growth (%)": -13.63,
+          "PEG": -0.11
+        },
+        "2023": {
+          "Gross Profit Margin (%)": 12.2,
+          "Net Profit Margin (%)": 7.92,
+          "EPS Growth (%)": 194.31,
+          "PEG": 0.0
+        }
+      },
+      "source_url": "https://dps.psx.com.pk/company/ATRL",
+      "source_html_sha256": "0f58caeaaac65b2f0516f7de5c752fd4fbf4c2bd3b66ecf54888d6500529217e"
+    },
+    "CPHL": {
+      "ticker": "CPHL",
+      "quote_close_pkr": 63.42,
+      "quote_date": "2026-11-13",
+      "psx_sector_text": null,
+      "shares_outstanding": 228461200.0,
+      "free_float_shares": 114230600.0,
+      "free_float_pct": 50.0,
+      "face_value_pkr": 10.0,
+      "market_cap_pkr": 14489009300.0,
+      "pe_ttm": 17.81,
+      "annual_summary": {
+        "2026": {
+          "Sales": 14004608.0,
+          "Profit after Taxation": 782597.0,
+          "EPS": 3.43
+        },
+        "2025": {
+          "Sales": 13153521.0,
+          "Profit after Taxation": 892039.0,
+          "EPS": 3.9
+        },
+        "2024": {
+          "Sales": 12409239.0,
+          "Profit after Taxation": 833464.0,
+          "EPS": 3.65
+        },
+        "2023": {
+          "Sales": 12396983.0,
+          "Profit after Taxation": 657984.0,
+          "EPS": 2.88
+        }
+      },
+      "ratio_summary": {
+        "2026": {
+          "Gross Profit Margin (%)": 17.49,
+          "Net Profit Margin (%)": 5.59,
+          "EPS Growth (%)": -12.05,
+          "PEG": -1.88
+        },
+        "2025": {
+          "Gross Profit Margin (%)": 15.34,
+          "Net Profit Margin (%)": 6.78,
+          "EPS Growth (%)": 6.85,
+          "PEG": 3.14
+        },
+        "2024": {
+          "Gross Profit Margin (%)": 12.78,
+          "Net Profit Margin (%)": 6.72,
+          "EPS Growth (%)": 26.74,
+          "PEG": 0.29
+        },
+        "2023": {
+          "Gross Profit Margin (%)": 12.16,
+          "Net Profit Margin (%)": 5.31,
+          "EPS Growth (%)": null,
+          "PEG": null
+        }
+      },
+      "source_url": "https://dps.psx.com.pk/company/CPHL",
+      "source_html_sha256": "e2aa4cf63609d74f1d1dedee236db582a9de22217903a994f9c86896b1a849f2"
+    },
+    "DGKC": {
+      "ticker": "DGKC",
+      "quote_close_pkr": 204.07,
+      "quote_date": "2026-11-13",
+      "psx_sector_text": null,
+      "shares_outstanding": 438119097.0,
+      "free_float_shares": 219059559.0,
+      "free_float_pct": 50.0,
+      "face_value_pkr": 10.0,
+      "market_cap_pkr": 89406964120.0,
+      "pe_ttm": 7.72,
+      "annual_summary": {
+        "2026": {
+          "Sales": 79562656.0,
+          "Profit after Taxation": 11425385.0,
+          "EPS": 26.08
+        },
+        "2025": {
+          "Sales": 71892837.0,
+          "Profit after Taxation": 8675059.0,
+          "EPS": 19.8
+        },
+        "2024": {
+          "Sales": 66038689.0,
+          "Profit after Taxation": 542396.0,
+          "EPS": 1.24
+        },
+        "2023": {
+          "Sales": 64983821.0,
+          "Profit after Taxation": -3635976.0,
+          "EPS": -8.3
+        }
+      },
+      "ratio_summary": {
+        "2026": {
+          "Gross Profit Margin (%)": 26.06,
+          "Net Profit Margin (%)": 14.36,
+          "EPS Growth (%)": 31.72,
+          "PEG": 0.27
+        },
+        "2025": {
+          "Gross Profit Margin (%)": 25.74,
+          "Net Profit Margin (%)": 12.07,
+          "EPS Growth (%)": 1496.77,
+          "PEG": 0.01
+        },
+        "2024": {
+          "Gross Profit Margin (%)": 15.94,
+          "Net Profit Margin (%)": 0.82,
+          "EPS Growth (%)": 114.94,
+          "PEG": 0.63
+        },
+        "2023": {
+          "Gross Profit Margin (%)": 14.7,
+          "Net Profit Margin (%)": -5.6,
+          "EPS Growth (%)": -222.42,
+          "PEG": 0.03
+        }
+      },
+      "source_url": "https://dps.psx.com.pk/company/DGKC",
+      "source_html_sha256": "6b1c9b71824c7973130e9b2c68f701164b6c0c12b4127fb356eebebd332ba2ef"
+    },
+    "EFERT": {
+      "ticker": "EFERT",
+      "quote_close_pkr": 208.18,
+      "quote_date": "2026-11-13",
+      "psx_sector_text": null,
+      "shares_outstanding": 1335299375.0,
+      "free_float_shares": 600884719.0,
+      "free_float_pct": 45.0,
+      "face_value_pkr": 10.0,
+      "market_cap_pkr": 277982623890.0,
+      "pe_ttm": 11.3,
+      "annual_summary": {
+        "2025": {
+          "Sales": 193247740.0,
+          "Profit after Taxation": 23770535.0,
+          "EPS": 17.8
+        },
+        "2024": {
+          "Sales": 186708958.0,
+          "Profit after Taxation": 30206762.0,
+          "EPS": 22.62
+        },
+        "2023": {
+          "Sales": 161666127.0,
+          "Profit after Taxation": 25678418.0,
+          "EPS": 19.23
+        },
+        "2022": {
+          "Sales": 96944967.0,
+          "Profit after Taxation": 15408134.0,
+          "EPS": 11.54
+        }
+      },
+      "ratio_summary": {
+        "2025": {
+          "Gross Profit Margin (%)": 35.37,
+          "Net Profit Margin (%)": 12.3,
+          "EPS Growth (%)": -21.31,
+          "PEG": -0.6
+        },
+        "2024": {
+          "Gross Profit Margin (%)": 32.96,
+          "Net Profit Margin (%)": 16.18,
+          "EPS Growth (%)": 17.63,
+          "PEG": 0.51
+        },
+        "2023": {
+          "Gross Profit Margin (%)": 36.76,
+          "Net Profit Margin (%)": 15.88,
+          "EPS Growth (%)": 66.64,
+          "PEG": 0.09
+        },
+        "2022": {
+          "Gross Profit Margin (%)": 30.33,
+          "Net Profit Margin (%)": 15.89,
+          "EPS Growth (%)": -26.87,
+          "PEG": -0.25
+        }
+      },
+      "source_url": "https://dps.psx.com.pk/company/EFERT",
+      "source_html_sha256": "b98172e7ef8176dbcf3b12b62f5a068d4f4bdc6de625202e695465d482ce99f0"
+    },
+    "ENGROH": {
+      "ticker": "ENGROH",
+      "quote_close_pkr": 277.45,
+      "quote_date": "2026-11-13",
+      "psx_sector_text": null,
+      "shares_outstanding": 1204231994.0,
+      "free_float_shares": 903173996.0,
+      "free_float_pct": 75.0,
+      "face_value_pkr": 10.0,
+      "market_cap_pkr": 334114166740.0,
+      "pe_ttm": 35.43,
+      "annual_summary": {
+        "2025": {
+          "Sales": null,
+          "Total Income": 548958.0,
+          "Profit after Taxation": 253154.0,
+          "EPS": 0.21
+        },
+        "2024": {
+          "Sales": null,
+          "Total Income": 14473158.0,
+          "Profit after Taxation": 9854391.0,
+          "EPS": 20.48
+        },
+        "2023": {
+          "Sales": null,
+          "Total Income": 14881160.0,
+          "Profit after Taxation": 10349773.0,
+          "EPS": 21.5
+        },
+        "2022": {
+          "Sales": null,
+          "Total Income": 6222433.0,
+          "Profit after Taxation": 3692274.0,
+          "EPS": 7.67
+        }
+      },
+      "ratio_summary": {
+        "2025": {
+          "Net Profit Margin (%)": 46.12,
+          "EPS Growth (%)": -98.97,
+          "PEG": -11.42
+        },
+        "2024": {
+          "Net Profit Margin (%)": 68.09,
+          "EPS Growth (%)": -4.74,
+          "PEG": -2.67
+        },
+        "2023": {
+          "Net Profit Margin (%)": 69.55,
+          "EPS Growth (%)": 180.31,
+          "PEG": 0.03
+        },
+        "2022": {
+          "Net Profit Margin (%)": 59.34,
+          "EPS Growth (%)": -7.26,
+          "PEG": -1.7
+        }
+      },
+      "source_url": "https://dps.psx.com.pk/company/ENGROH",
+      "source_html_sha256": "86e1de001cbc4044f2edccd49c7e7a5b669b0629a392cd46feb8a7eb1e091386"
+    },
+    "FCCL": {
+      "ticker": "FCCL",
+      "quote_close_pkr": 61.71,
+      "quote_date": "2026-11-13",
+      "psx_sector_text": null,
+      "shares_outstanding": 2452847220.0,
+      "free_float_shares": 858496527.0,
+      "free_float_pct": 35.0,
+      "face_value_pkr": 10.0,
+      "market_cap_pkr": 151365201950.0,
+      "pe_ttm": 8.48,
+      "annual_summary": {
+        "2026": {
+          "Sales": 93690178.0,
+          "Profit after Taxation": 16182912.0,
+          "EPS": 6.6
+        },
+        "2025": {
+          "Sales": 88956328.0,
+          "Profit after Taxation": 13326202.0,
+          "EPS": 5.43
+        },
+        "2024": {
+          "Sales": 80026226.0,
+          "Profit after Taxation": 8223116.0,
+          "EPS": 3.35
+        },
+        "2023": {
+          "Sales": 68069282.0,
+          "Profit after Taxation": 7439681.0,
+          "EPS": 3.16
+        }
+      },
+      "ratio_summary": {
+        "2026": {
+          "Gross Profit Margin (%)": 34.92,
+          "Net Profit Margin (%)": 17.27,
+          "EPS Growth (%)": 21.55,
+          "PEG": 0.4
+        },
+        "2025": {
+          "Gross Profit Margin (%)": 35.49,
+          "Net Profit Margin (%)": 14.98,
+          "EPS Growth (%)": 62.09,
+          "PEG": 0.13
+        },
+        "2024": {
+          "Gross Profit Margin (%)": 32.09,
+          "Net Profit Margin (%)": 10.28,
+          "EPS Growth (%)": 6.01,
+          "PEG": 1.14
+        },
+        "2023": {
+          "Gross Profit Margin (%)": 30.0,
+          "Net Profit Margin (%)": 10.93,
+          "EPS Growth (%)": -3.07,
+          "PEG": -1.2
+        }
+      },
+      "source_url": "https://dps.psx.com.pk/company/FCCL",
+      "source_html_sha256": "dc1e1fabd63be848534173e6ce8e3aaf7e4191ac06bcae80cc31183242959c6d"
+    },
+    "FFC": {
+      "ticker": "FFC",
+      "quote_close_pkr": 569.12,
+      "quote_date": "2026-11-13",
+      "psx_sector_text": null,
+      "shares_outstanding": 1439023262.0,
+      "free_float_shares": 791462794.0,
+      "free_float_pct": 55.0,
+      "face_value_pkr": 10.0,
+      "market_cap_pkr": 818976918870.0,
+      "pe_ttm": 10.2,
+      "annual_summary": {
+        "2025": {
+          "Sales": 432410443.0,
+          "Profit after Taxation": 73564267.0,
+          "EPS": 51.69
+        },
+        "2024": {
+          "Sales": 373536920.0,
+          "Profit after Taxation": 64731439.0,
+          "EPS": 45.49
+        },
+        "2023": {
+          "Sales": 159471951.0,
+          "Profit after Taxation": 29673348.0,
+          "EPS": 23.32
+        },
+        "2022": {
+          "Sales": 109363817.0,
+          "Profit after Taxation": 20049510.0,
+          "EPS": 15.76
+        }
+      },
+      "ratio_summary": {
+        "2025": {
+          "Gross Profit Margin (%)": 30.21,
+          "Net Profit Margin (%)": 17.01,
+          "EPS Growth (%)": 13.63,
+          "PEG": 0.84
+        },
+        "2024": {
+          "Gross Profit Margin (%)": 34.05,
+          "Net Profit Margin (%)": 17.33,
+          "EPS Growth (%)": 95.07,
+          "PEG": 0.08
+        },
+        "2023": {
+          "Gross Profit Margin (%)": 40.29,
+          "Net Profit Margin (%)": 18.61,
+          "EPS Growth (%)": 47.97,
+          "PEG": 0.1
+        },
+        "2022": {
+          "Gross Profit Margin (%)": 36.62,
+          "Net Profit Margin (%)": 18.33,
+          "EPS Growth (%)": -8.43,
+          "PEG": -0.74
+        }
+      },
+      "source_url": "https://dps.psx.com.pk/company/FFC",
+      "source_html_sha256": "0be3d1ab407df911d620c3d1dac82b2fce1c0e23b70df6bb8e2a7c96d1b8476c"
+    },
+    "FFL": {
+      "ticker": "FFL",
+      "quote_close_pkr": 14.79,
+      "quote_date": "2026-11-13",
+      "psx_sector_text": null,
+      "shares_outstanding": 2519963139.0,
+      "free_float_shares": 503992628.0,
+      "free_float_pct": 20.0,
+      "face_value_pkr": 10.0,
+      "market_cap_pkr": 37270254830.0,
+      "pe_ttm": 37.92,
+      "annual_summary": {
+        "2025": {
+          "Sales": 28878619.0,
+          "Profit after Taxation": 1236052.0,
+          "EPS": 0.49
+        },
+        "2024": {
+          "Sales": 23401680.0,
+          "Profit after Taxation": 717137.0,
+          "EPS": 0.28
+        },
+        "2023": {
+          "Sales": 19809036.0,
+          "Profit after Taxation": 605112.0,
+          "EPS": 0.26
+        },
+        "2022": {
+          "Sales": 12350702.0,
+          "Profit after Taxation": -2168511.0,
+          "EPS": -1.37
+        }
+      },
+      "ratio_summary": {
+        "2025": {
+          "Gross Profit Margin (%)": 17.37,
+          "Net Profit Margin (%)": 4.28,
+          "EPS Growth (%)": 75.0,
+          "PEG": 0.56
+        },
+        "2024": {
+          "Gross Profit Margin (%)": 17.64,
+          "Net Profit Margin (%)": 3.06,
+          "EPS Growth (%)": 7.69,
+          "PEG": 8.32
+        },
+        "2023": {
+          "Gross Profit Margin (%)": 15.06,
+          "Net Profit Margin (%)": 3.05,
+          "EPS Growth (%)": 118.98,
+          "PEG": 0.36
+        },
+        "2022": {
+          "Gross Profit Margin (%)": 7.86,
+          "Net Profit Margin (%)": -17.56,
+          "EPS Growth (%)": -73.42,
+          "PEG": 0.05
+        }
+      },
+      "source_url": "https://dps.psx.com.pk/company/FFL",
+      "source_html_sha256": "f762e49f9dba74b936bd831e280d7fa297d06d6f46191647595fde0d416c4fad"
+    },
+    "GAL": {
+      "ticker": "GAL",
+      "quote_close_pkr": 563.09,
+      "quote_date": "2026-11-13",
+      "psx_sector_text": null,
+      "shares_outstanding": 57002500.0,
+      "free_float_shares": 22801000.0,
+      "free_float_pct": 40.0,
+      "face_value_pkr": 10.0,
+      "market_cap_pkr": 32097537730.0,
+      "pe_ttm": 8.23,
+      "annual_summary": {
+        "2026": {
+          "Sales": 28833951.0,
+          "Profit after Taxation": 3465106.0,
+          "EPS": 60.79
+        },
+        "2025": {
+          "Sales": 23171960.0,
+          "Profit after Taxation": 2389570.0,
+          "EPS": 41.92
+        },
+        "2024": {
+          "Sales": 5385066.0,
+          "Profit after Taxation": -258806.0,
+          "EPS": -4.54
+        },
+        "2023": {
+          "Sales": 10033096.0,
+          "Profit after Taxation": 63696.0,
+          "EPS": 1.12
+        }
+      },
+      "ratio_summary": {
+        "2026": {
+          "Gross Profit Margin (%)": 19.92,
+          "Net Profit Margin (%)": 12.02,
+          "EPS Growth (%)": 45.01,
+          "PEG": 0.21
+        },
+        "2025": {
+          "Gross Profit Margin (%)": 16.88,
+          "Net Profit Margin (%)": 10.31,
+          "EPS Growth (%)": 1023.35,
+          "PEG": 0.01
+        },
+        "2024": {
+          "Gross Profit Margin (%)": 4.43,
+          "Net Profit Margin (%)": -4.81,
+          "EPS Growth (%)": -505.36,
+          "PEG": 0.08
+        },
+        "2023": {
+          "Gross Profit Margin (%)": 6.34,
+          "Net Profit Margin (%)": 0.63,
+          "EPS Growth (%)": -36.72,
+          "PEG": -0.88
+        }
+      },
+      "source_url": "https://dps.psx.com.pk/company/GAL",
+      "source_html_sha256": "507898be6b640f82b32d5a847f456aa6e32716aa7e738563d4ea830e9cc32723"
+    },
+    "GHNI": {
+      "ticker": "GHNI",
+      "quote_close_pkr": 1262.05,
+      "quote_date": "2026-11-13",
+      "psx_sector_text": null,
+      "shares_outstanding": 42608844.0,
+      "free_float_shares": 14913095.0,
+      "free_float_pct": 35.0,
+      "face_value_pkr": 10.0,
+      "market_cap_pkr": 53774491570.0,
+      "pe_ttm": 6.77,
+      "annual_summary": {
+        "2026": {
+          "Sales": 60658134.0,
+          "Profit after Taxation": 6926718.0,
+          "EPS": 162.57
+        },
+        "2025": {
+          "Sales": 37462866.0,
+          "Profit after Taxation": 4583655.0,
+          "EPS": 107.58
+        },
+        "2024": {
+          "Sales": 14666195.0,
+          "Profit after Taxation": 781412.0,
+          "EPS": 18.34
+        },
+        "2023": {
+          "Sales": 14542578.0,
+          "Profit after Taxation": 179424.0,
+          "EPS": 4.21
+        }
+      },
+      "ratio_summary": {
+        "2026": {
+          "Gross Profit Margin (%)": 23.14,
+          "Net Profit Margin (%)": 11.42,
+          "EPS Growth (%)": 51.12,
+          "PEG": 0.12
+        },
+        "2025": {
+          "Gross Profit Margin (%)": 24.27,
+          "Net Profit Margin (%)": 12.24,
+          "EPS Growth (%)": 486.59,
+          "PEG": 0.01
+        },
+        "2024": {
+          "Gross Profit Margin (%)": 19.56,
+          "Net Profit Margin (%)": 5.33,
+          "EPS Growth (%)": 335.63,
+          "PEG": 0.04
+        },
+        "2023": {
+          "Gross Profit Margin (%)": 15.82,
+          "Net Profit Margin (%)": 1.23,
+          "EPS Growth (%)": -75.38,
+          "PEG": -0.25
+        }
+      },
+      "source_url": "https://dps.psx.com.pk/company/GHNI",
+      "source_html_sha256": "57b207b25ce7c9f467ee8718e08fa884a4bb8f41491ba015e736cb6759beae20"
+    },
+    "HCAR": {
+      "ticker": "HCAR",
+      "quote_close_pkr": 205.26,
+      "quote_date": "2026-11-13",
+      "psx_sector_text": null,
+      "shares_outstanding": 142800000.0,
+      "free_float_shares": 28560000.0,
+      "free_float_pct": 20.0,
+      "face_value_pkr": 10.0,
+      "market_cap_pkr": 29311128000.0,
+      "pe_ttm": 5.99,
+      "annual_summary": {
+        "2026": {
+          "Sales": 122283173.0,
+          "Profit after Taxation": 3233703.0,
+          "EPS": 22.64
+        },
+        "2025": {
+          "Sales": 78065659.0,
+          "Profit after Taxation": 2709141.0,
+          "EPS": 18.97
+        },
+        "2024": {
+          "Sales": 55071323.0,
+          "Profit after Taxation": 2333895.0,
+          "EPS": 16.34
+        },
+        "2023": {
+          "Sales": 95087251.0,
+          "Profit after Taxation": 260141.0,
+          "EPS": 1.82
+        }
+      },
+      "ratio_summary": {
+        "2026": {
+          "Gross Profit Margin (%)": 7.75,
+          "Net Profit Margin (%)": 2.64,
+          "EPS Growth (%)": 19.35,
+          "PEG": 0.35
+        },
+        "2025": {
+          "Gross Profit Margin (%)": 8.54,
+          "Net Profit Margin (%)": 3.47,
+          "EPS Growth (%)": 16.1,
+          "PEG": 0.95
+        },
+        "2024": {
+          "Gross Profit Margin (%)": 8.19,
+          "Net Profit Margin (%)": 4.24,
+          "EPS Growth (%)": 797.8,
+          "PEG": 0.02
+        },
+        "2023": {
+          "Gross Profit Margin (%)": 7.53,
+          "Net Profit Margin (%)": 0.27,
+          "EPS Growth (%)": -89.65,
+          "PEG": -0.72
+        }
+      },
+      "source_url": "https://dps.psx.com.pk/company/HCAR",
+      "source_html_sha256": "10e081927219d05c76fb89e38c170cd18b3dca9d342d9eda777e77c2e0bf0af2"
+    },
+    "HUBC": {
+      "ticker": "HUBC",
+      "quote_close_pkr": 204.2,
+      "quote_date": "2026-11-13",
+      "psx_sector_text": null,
+      "shares_outstanding": 1297154400.0,
+      "free_float_shares": 972865790.0,
+      "free_float_pct": 75.0,
+      "face_value_pkr": 10.0,
+      "market_cap_pkr": 264878928480.0,
+      "pe_ttm": 10.73,
+      "annual_summary": {
+        "2026": {
+          "Sales": null,
+          "Profit after Taxation": 24467399.0,
+          "EPS": 18.86
+        },
+        "2025": {
+          "Sales": 13209513.0,
+          "Profit after Taxation": 19079478.0,
+          "EPS": 14.71
+        },
+        "2024": {
+          "Sales": 41534404.0,
+          "Profit after Taxation": 33879176.0,
+          "EPS": 26.12
+        },
+        "2023": {
+          "Sales": 44516209.0,
+          "Profit after Taxation": 30941707.0,
+          "EPS": 23.85
+        }
+      },
+      "ratio_summary": {
+        "2026": {
+          "Gross Profit Margin (%)": null,
+          "Net Profit Margin (%)": null,
+          "EPS Growth (%)": 28.21,
+          "PEG": 0.44
+        },
+        "2025": {
+          "Gross Profit Margin (%)": 68.57,
+          "Net Profit Margin (%)": 144.44,
+          "EPS Growth (%)": -43.68,
+          "PEG": -0.21
+        },
+        "2024": {
+          "Gross Profit Margin (%)": 73.27,
+          "Net Profit Margin (%)": 81.57,
+          "EPS Growth (%)": 9.52,
+          "PEG": 0.66
+        },
+        "2023": {
+          "Gross Profit Margin (%)": 57.6,
+          "Net Profit Margin (%)": 69.51,
+          "EPS Growth (%)": 46.41,
+          "PEG": 0.06
+        }
+      },
+      "source_url": "https://dps.psx.com.pk/company/HUBC",
+      "source_html_sha256": "355b54f9f92ad03fd2e12f8c7b49613fbd847ac16731e793542f67bcd57585ba"
+    },
+    "LUCK": {
+      "ticker": "LUCK",
+      "quote_close_pkr": 443.04,
+      "quote_date": "2026-11-13",
+      "psx_sector_text": null,
+      "shares_outstanding": 1465000000.0,
+      "free_float_shares": 439500000.0,
+      "free_float_pct": 30.0,
+      "face_value_pkr": 2.0,
+      "market_cap_pkr": 649053600000.0,
+      "pe_ttm": 13.21,
+      "annual_summary": {
+        "2026": {
+          "Sales": 136527017.0,
+          "Profit after Taxation": 46629367.0,
+          "EPS": 31.83
+        },
+        "2025": {
+          "Sales": 124511744.0,
+          "Profit after Taxation": 33092162.0,
+          "EPS": 22.59
+        },
+        "2024": {
+          "Sales": 115324942.0,
+          "Profit after Taxation": 28106539.0,
+          "EPS": 18.91
+        },
+        "2023": {
+          "Sales": 95832147.0,
+          "Profit after Taxation": 13725814.0,
+          "EPS": 43.06
+        }
+      },
+      "ratio_summary": {
+        "2026": {
+          "Gross Profit Margin (%)": 37.48,
+          "Net Profit Margin (%)": 34.15,
+          "EPS Growth (%)": 40.9,
+          "PEG": 0.36
+        },
+        "2025": {
+          "Gross Profit Margin (%)": 34.28,
+          "Net Profit Margin (%)": 26.58,
+          "EPS Growth (%)": 19.46,
+          "PEG": 0.81
+        },
+        "2024": {
+          "Gross Profit Margin (%)": 33.65,
+          "Net Profit Margin (%)": 24.37,
+          "EPS Growth (%)": -56.08,
+          "PEG": -0.85
+        },
+        "2023": {
+          "Gross Profit Margin (%)": 27.19,
+          "Net Profit Margin (%)": 14.32,
+          "EPS Growth (%)": -8.98,
+          "PEG": -1.35
+        }
+      },
+      "source_url": "https://dps.psx.com.pk/company/LUCK",
+      "source_html_sha256": "565e05da2d929df1d9ba69bc75467aa36c5265dd96e18878ba4ea55b0db895af"
+    },
+    "MARI": {
+      "ticker": "MARI",
+      "quote_close_pkr": 719.3,
+      "quote_date": "2026-11-13",
+      "psx_sector_text": null,
+      "shares_outstanding": 1200622500.0,
+      "free_float_shares": 240124500.0,
+      "free_float_pct": 20.0,
+      "face_value_pkr": 10.0,
+      "market_cap_pkr": 863607764250.0,
+      "pe_ttm": 9.27,
+      "annual_summary": {
+        "2026": {
+          "Sales": 191663216.0,
+          "Profit after Taxation": 87068898.0,
+          "EPS": 72.52
+        },
+        "2025": {
+          "Sales": 177097104.0,
+          "Profit after Taxation": 65136416.0,
+          "EPS": 54.25
+        },
+        "2024": {
+          "Sales": 181828621.0,
+          "Profit after Taxation": 77288111.0,
+          "EPS": 64.37
+        },
+        "2023": {
+          "Sales": 145769907.0,
+          "Profit after Taxation": 56128711.0,
+          "EPS": 420.75
+        }
+      },
+      "ratio_summary": {
+        "2026": {
+          "Gross Profit Margin (%)": 76.15,
+          "Net Profit Margin (%)": 45.43,
+          "EPS Growth (%)": 33.68,
+          "PEG": 0.28
+        },
+        "2025": {
+          "Gross Profit Margin (%)": 79.89,
+          "Net Profit Margin (%)": 36.78,
+          "EPS Growth (%)": -15.72,
+          "PEG": -0.74
+        },
+        "2024": {
+          "Gross Profit Margin (%)": 87.85,
+          "Net Profit Margin (%)": 42.51,
+          "EPS Growth (%)": -84.7,
+          "PEG": -0.5
+        },
+        "2023": {
+          "Gross Profit Margin (%)": 87.96,
+          "Net Profit Margin (%)": 38.51,
+          "EPS Growth (%)": 69.77,
+          "PEG": 0.05
+        }
+      },
+      "source_url": "https://dps.psx.com.pk/company/MARI",
+      "source_html_sha256": "5e379c15d2ac9128a9bcc9f8456e470e6c243101c21102a7fe7d525e59f7806d"
+    },
+    "MEBL": {
+      "ticker": "MEBL",
+      "quote_close_pkr": 556.25,
+      "quote_date": "2026-11-13",
+      "psx_sector_text": null,
+      "shares_outstanding": 1807096448.0,
+      "free_float_shares": 451774112.0,
+      "free_float_pct": 25.0,
+      "face_value_pkr": 10.0,
+      "market_cap_pkr": 1005197399200.0,
+      "pe_ttm": 10.43,
+      "annual_summary": {
+        "2025": {
+          "Mark-up Earned": 420462297.0,
+          "Total Income": 285104330.0,
+          "Profit after Taxation": 89041250.0,
+          "EPS": 49.54
+        },
+        "2024": {
+          "Mark-up Earned": 494296852.0,
+          "Total Income": 315917305.0,
+          "Profit after Taxation": 101507524.0,
+          "EPS": 56.62
+        },
+        "2023": {
+          "Mark-up Earned": 431722282.0,
+          "Total Income": 248535983.0,
+          "Profit after Taxation": 84475642.0,
+          "EPS": 47.18
+        },
+        "2022": {
+          "Mark-up Earned": 232121232.0,
+          "Total Income": 140806813.0,
+          "Profit after Taxation": 45006610.0,
+          "EPS": 25.15
+        }
+      },
+      "ratio_summary": {
+        "2025": {
+          "Net Profit Margin (%)": 21.18,
+          "EPS Growth (%)": -12.5,
+          "PEG": -0.72
+        },
+        "2024": {
+          "Net Profit Margin (%)": 20.54,
+          "EPS Growth (%)": 20.01,
+          "PEG": 0.21
+        },
+        "2023": {
+          "Net Profit Margin (%)": 19.57,
+          "EPS Growth (%)": 87.59,
+          "PEG": 0.04
+        },
+        "2022": {
+          "Net Profit Margin (%)": 19.39,
+          "EPS Growth (%)": 58.78,
+          "PEG": 0.07
+        }
+      },
+      "source_url": "https://dps.psx.com.pk/company/MEBL",
+      "source_html_sha256": "7d69819f6b711d74cfbce85885e92c294d49e4bff66398f2b6ba51904c142638"
+    },
+    "MLCF": {
+      "ticker": "MLCF",
+      "quote_close_pkr": 103.93,
+      "quote_date": "2026-11-13",
+      "psx_sector_text": null,
+      "shares_outstanding": 1047562608.0,
+      "free_float_shares": 471403174.0,
+      "free_float_pct": 45.0,
+      "face_value_pkr": 10.0,
+      "market_cap_pkr": 108873181850.0,
+      "pe_ttm": 13.66,
+      "annual_summary": {
+        "2026": {
+          "Sales": 70731652.0,
+          "Profit after Taxation": 8445631.0,
+          "EPS": 8.06
+        },
+        "2025": {
+          "Sales": 68942446.0,
+          "Profit after Taxation": 17036374.0,
+          "EPS": 16.26
+        },
+        "2024": {
+          "Sales": 66452348.0,
+          "Profit after Taxation": 5272527.0,
+          "EPS": 4.98
+        },
+        "2023": {
+          "Sales": 62075259.0,
+          "Profit after Taxation": 4491670.0,
+          "EPS": 4.18
+        }
+      },
+      "ratio_summary": {
+        "2026": {
+          "Gross Profit Margin (%)": 33.85,
+          "Net Profit Margin (%)": 11.94,
+          "EPS Growth (%)": -50.43,
+          "PEG": -0.26
+        },
+        "2025": {
+          "Gross Profit Margin (%)": 34.44,
+          "Net Profit Margin (%)": 24.71,
+          "EPS Growth (%)": 226.51,
+          "PEG": 0.02
+        },
+        "2024": {
+          "Gross Profit Margin (%)": 31.55,
+          "Net Profit Margin (%)": 7.93,
+          "EPS Growth (%)": 19.14,
+          "PEG": 0.4
+        },
+        "2023": {
+          "Gross Profit Margin (%)": 26.46,
+          "Net Profit Margin (%)": 7.24,
+          "EPS Growth (%)": 26.67,
+          "PEG": 0.25
+        }
+      },
+      "source_url": "https://dps.psx.com.pk/company/MLCF",
+      "source_html_sha256": "f8c74a977d04bca86299ab750d0e9f77e1cc870b95d7d73d830ba84d39ea6bfc"
+    },
+    "NML": {
+      "ticker": "NML",
+      "quote_close_pkr": 131.13,
+      "quote_date": "2026-11-13",
+      "psx_sector_text": null,
+      "shares_outstanding": 351599848.0,
+      "free_float_shares": 158219932.0,
+      "free_float_pct": 45.0,
+      "face_value_pkr": 10.0,
+      "market_cap_pkr": 46105288070.0,
+      "pe_ttm": 7.34,
+      "annual_summary": {
+        "2026": {
+          "Sales": 181644861.0,
+          "Profit after Taxation": 5482645.0,
+          "EPS": 15.59
+        },
+        "2025": {
+          "Sales": 178167146.0,
+          "Profit after Taxation": 6013519.0,
+          "EPS": 17.1
+        },
+        "2024": {
+          "Sales": 160256555.0,
+          "Profit after Taxation": 6368853.0,
+          "EPS": 18.11
+        },
+        "2023": {
+          "Sales": 141756469.0,
+          "Profit after Taxation": 12166022.0,
+          "EPS": 34.6
+        }
+      },
+      "ratio_summary": {
+        "2026": {
+          "Gross Profit Margin (%)": 9.76,
+          "Net Profit Margin (%)": 3.02,
+          "EPS Growth (%)": -8.83,
+          "PEG": -1.15
+        },
+        "2025": {
+          "Gross Profit Margin (%)": 11.24,
+          "Net Profit Margin (%)": 3.38,
+          "EPS Growth (%)": -5.58,
+          "PEG": -1.32
+        },
+        "2024": {
+          "Gross Profit Margin (%)": 10.81,
+          "Net Profit Margin (%)": 3.97,
+          "EPS Growth (%)": -47.66,
+          "PEG": -0.08
+        },
+        "2023": {
+          "Gross Profit Margin (%)": 14.87,
+          "Net Profit Margin (%)": 8.58,
+          "EPS Growth (%)": 17.97,
+          "PEG": 0.09
+        }
+      },
+      "source_url": "https://dps.psx.com.pk/company/NML",
+      "source_html_sha256": "d1051a8619ca32f10a7c7816467b5d0c0d63cbd1a41221afe8d99b9dc24c40b1"
+    },
+    "NRL": {
+      "ticker": "NRL",
+      "quote_close_pkr": 451.33,
+      "quote_date": "2026-11-13",
+      "psx_sector_text": null,
+      "shares_outstanding": 79966560.0,
+      "free_float_shares": 38315412.0,
+      "free_float_pct": 47.91,
+      "face_value_pkr": 10.0,
+      "market_cap_pkr": 36091307520.0,
+      "pe_ttm": 2.16,
+      "annual_summary": {
+        "2026": {
+          "Sales": 440844806.0,
+          "Profit after Taxation": 6164414.0,
+          "EPS": 77.09
+        },
+        "2025": {
+          "Sales": 307662853.0,
+          "Profit after Taxation": -14866922.0,
+          "EPS": -185.91
+        },
+        "2024": {
+          "Sales": 308841828.0,
+          "Profit after Taxation": -15790215.0,
+          "EPS": -197.46
+        },
+        "2023": {
+          "Sales": 298805449.0,
+          "Profit after Taxation": -4463086.0,
+          "EPS": -55.81
+        }
+      },
+      "ratio_summary": {
+        "2026": {
+          "Gross Profit Margin (%)": 5.34,
+          "Net Profit Margin (%)": 1.4,
+          "EPS Growth (%)": 141.47,
+          "PEG": 0.03
+        },
+        "2025": {
+          "Gross Profit Margin (%)": -2.03,
+          "Net Profit Margin (%)": -4.83,
+          "EPS Growth (%)": 5.85,
+          "PEG": -0.22
+        },
+        "2024": {
+          "Gross Profit Margin (%)": -2.52,
+          "Net Profit Margin (%)": -5.11,
+          "EPS Growth (%)": -253.81,
+          "PEG": 0.01
+        },
+        "2023": {
+          "Gross Profit Margin (%)": 4.42,
+          "Net Profit Margin (%)": -1.49,
+          "EPS Growth (%)": -149.16,
+          "PEG": 0.02
+        }
+      },
+      "source_url": "https://dps.psx.com.pk/company/NRL",
+      "source_html_sha256": "724302ca54a5ecb67640b3fc4a87166f1e52386af7322aebb9bebf25207c0564"
+    },
+    "OGDC": {
+      "ticker": "OGDC",
+      "quote_close_pkr": 315.87,
+      "quote_date": "2026-11-13",
+      "psx_sector_text": null,
+      "shares_outstanding": 4300928400.0,
+      "free_float_shares": 645139260.0,
+      "free_float_pct": 15.0,
+      "face_value_pkr": 10.0,
+      "market_cap_pkr": 1358534253710.0,
+      "pe_ttm": 5.17,
+      "annual_summary": {
+        "2026": {
+          "Sales": 449190752.0,
+          "Profit after Taxation": 242373646.0,
+          "EPS": 56.35
+        },
+        "2025": {
+          "Sales": 401177969.0,
+          "Profit after Taxation": 169903614.0,
+          "EPS": 39.5
+        },
+        "2024": {
+          "Sales": 463697861.0,
+          "Profit after Taxation": 208975771.0,
+          "EPS": 48.59
+        },
+        "2023": {
+          "Sales": 413594009.0,
+          "Profit after Taxation": 224617797.0,
+          "EPS": 52.23
+        }
+      },
+      "ratio_summary": {
+        "2026": {
+          "Gross Profit Margin (%)": 54.94,
+          "Net Profit Margin (%)": 53.96,
+          "EPS Growth (%)": 42.66,
+          "PEG": 0.14
+        },
+        "2025": {
+          "Gross Profit Margin (%)": 57.73,
+          "Net Profit Margin (%)": 42.35,
+          "EPS Growth (%)": -18.71,
+          "PEG": -0.3
+        },
+        "2024": {
+          "Gross Profit Margin (%)": 61.1,
+          "Net Profit Margin (%)": 45.07,
+          "EPS Growth (%)": -6.97,
+          "PEG": -0.4
+        },
+        "2023": {
+          "Gross Profit Margin (%)": 65.22,
+          "Net Profit Margin (%)": 54.31,
+          "EPS Growth (%)": 67.89,
+          "PEG": 0.02
+        }
+      },
+      "source_url": "https://dps.psx.com.pk/company/OGDC",
+      "source_html_sha256": "c8be9b3c60203b19aa0318fdb0d601da4b21ce004dc257906c836717f703f1de"
+    },
+    "PAEL": {
+      "ticker": "PAEL",
+      "quote_close_pkr": 35.58,
+      "quote_date": "2026-11-13",
+      "psx_sector_text": null,
+      "shares_outstanding": 923649501.0,
+      "free_float_shares": 508007226.0,
+      "free_float_pct": 55.0,
+      "face_value_pkr": 10.0,
+      "market_cap_pkr": 32863449250.0,
+      "pe_ttm": 9.88,
+      "annual_summary": {
+        "2025": {
+          "Sales": 63523506.0,
+          "Profit after Taxation": 3846675.0,
+          "EPS": 4.24
+        },
+        "2024": {
+          "Sales": 53112906.0,
+          "Profit after Taxation": 2367074.0,
+          "EPS": 2.72
+        },
+        "2023": {
+          "Sales": 38685112.0,
+          "Profit after Taxation": 1325089.0,
+          "EPS": 1.5
+        },
+        "2022": {
+          "Sales": 52386178.0,
+          "Profit after Taxation": 1067467.0,
+          "EPS": 1.33
+        }
+      },
+      "ratio_summary": {
+        "2025": {
+          "Gross Profit Margin (%)": 26.98,
+          "Net Profit Margin (%)": 6.06,
+          "EPS Growth (%)": 55.88,
+          "PEG": 0.24
+        },
+        "2024": {
+          "Gross Profit Margin (%)": 26.63,
+          "Net Profit Margin (%)": 4.46,
+          "EPS Growth (%)": 81.33,
+          "PEG": 0.2
+        },
+        "2023": {
+          "Gross Profit Margin (%)": 28.7,
+          "Net Profit Margin (%)": 3.43,
+          "EPS Growth (%)": 12.78,
+          "PEG": 1.18
+        },
+        "2022": {
+          "Gross Profit Margin (%)": 19.66,
+          "Net Profit Margin (%)": 2.04,
+          "EPS Growth (%)": -53.98,
+          "PEG": -0.18
+        }
+      },
+      "source_url": "https://dps.psx.com.pk/company/PAEL",
+      "source_html_sha256": "07604f884a14d814b1944d5630d6e017a98d5b3979449c95dde7349e74834e77"
+    },
+    "PPL": {
+      "ticker": "PPL",
+      "quote_close_pkr": 226.07,
+      "quote_date": "2026-11-13",
+      "psx_sector_text": null,
+      "shares_outstanding": 2720967548.0,
+      "free_float_shares": 669603651.0,
+      "free_float_pct": 24.61,
+      "face_value_pkr": 10.0,
+      "market_cap_pkr": 615129133580.0,
+      "pe_ttm": 5.94,
+      "annual_summary": {
+        "2026": {
+          "Sales": 264014554.0,
+          "Profit after Taxation": 98533298.0,
+          "EPS": 36.21
+        },
+        "2025": {
+          "Sales": 242516363.0,
+          "Profit after Taxation": 92027450.0,
+          "EPS": 33.82
+        },
+        "2024": {
+          "Sales": 288797413.0,
+          "Profit after Taxation": 114309077.0,
+          "EPS": 42.01
+        },
+        "2023": {
+          "Sales": 286480252.0,
+          "Profit after Taxation": 97937106.0,
+          "EPS": 35.99
+        }
+      },
+      "ratio_summary": {
+        "2026": {
+          "Gross Profit Margin (%)": 60.61,
+          "Net Profit Margin (%)": 37.32,
+          "EPS Growth (%)": 7.07,
+          "PEG": 0.95
+        },
+        "2025": {
+          "Gross Profit Margin (%)": 62.59,
+          "Net Profit Margin (%)": 37.95,
+          "EPS Growth (%)": -19.5,
+          "PEG": -0.26
+        },
+        "2024": {
+          "Gross Profit Margin (%)": 65.58,
+          "Net Profit Margin (%)": 39.58,
+          "EPS Growth (%)": 16.73,
+          "PEG": 0.17
+        },
+        "2023": {
+          "Gross Profit Margin (%)": 66.86,
+          "Net Profit Margin (%)": 34.19,
+          "EPS Growth (%)": 82.88,
+          "PEG": 0.02
+        }
+      },
+      "source_url": "https://dps.psx.com.pk/company/PPL",
+      "source_html_sha256": "76018df2cbca1e308a39ab27b0e75cee212ab1e89aad10a3f6961a13cf2e7f8c"
+    },
+    "PRL": {
+      "ticker": "PRL",
+      "quote_close_pkr": 80.28,
+      "quote_date": "2026-11-13",
+      "psx_sector_text": null,
+      "shares_outstanding": 630000000.0,
+      "free_float_shares": 252000000.0,
+      "free_float_pct": 40.0,
+      "face_value_pkr": 10.0,
+      "market_cap_pkr": 50576400000.0,
+      "pe_ttm": 1.76,
+      "annual_summary": {
+        "2026": {
+          "Sales": 350838916.0,
+          "Profit after Taxation": 15779957.0,
+          "EPS": 25.05
+        },
+        "2025": {
+          "Sales": 310351355.0,
+          "Profit after Taxation": -4659666.0,
+          "EPS": -7.4
+        },
+        "2024": {
+          "Sales": 305539679.0,
+          "Profit after Taxation": 4061635.0,
+          "EPS": 6.45
+        },
+        "2023": {
+          "Sales": 261860404.0,
+          "Profit after Taxation": 1824967.0,
+          "EPS": 2.9
+        }
+      },
+      "ratio_summary": {
+        "2026": {
+          "Gross Profit Margin (%)": 9.23,
+          "Net Profit Margin (%)": 4.5,
+          "EPS Growth (%)": 438.51,
+          "PEG": 0.0
+        },
+        "2025": {
+          "Gross Profit Margin (%)": 0.6,
+          "Net Profit Margin (%)": -1.5,
+          "EPS Growth (%)": -214.73,
+          "PEG": 0.02
+        },
+        "2024": {
+          "Gross Profit Margin (%)": 4.94,
+          "Net Profit Margin (%)": 1.33,
+          "EPS Growth (%)": 122.41,
+          "PEG": 0.03
+        },
+        "2023": {
+          "Gross Profit Margin (%)": 2.79,
+          "Net Profit Margin (%)": 0.7,
+          "EPS Growth (%)": -85.47,
+          "PEG": -0.05
+        }
+      },
+      "source_url": "https://dps.psx.com.pk/company/PRL",
+      "source_html_sha256": "8f6b4af47bf891fb865f3cd400d78859a24f5898b64721d0e4baa4488f1f8f86"
+    },
+    "PSO": {
+      "ticker": "PSO",
+      "quote_close_pkr": 368.94,
+      "quote_date": "2026-11-13",
+      "psx_sector_text": null,
+      "shares_outstanding": 469473300.0,
+      "free_float_shares": 234736650.0,
+      "free_float_pct": 50.0,
+      "face_value_pkr": 10.0,
+      "market_cap_pkr": 173207479300.0,
+      "pe_ttm": 5.54,
+      "annual_summary": {
+        "2026": {
+          "Sales": 3050025916.0,
+          "Profit after Taxation": 15067770.0,
+          "EPS": 32.1
+        },
+        "2025": {
+          "Sales": 3149389439.0,
+          "Profit after Taxation": 20911446.0,
+          "EPS": 44.54
+        },
+        "2024": {
+          "Sales": 3571750306.0,
+          "Profit after Taxation": 15862552.0,
+          "EPS": 33.79
+        },
+        "2023": {
+          "Sales": 3391111978.0,
+          "Profit after Taxation": 5662145.0,
+          "EPS": 12.06
+        }
+      },
+      "ratio_summary": {
+        "2026": {
+          "Gross Profit Margin (%)": 3.28,
+          "Net Profit Margin (%)": 0.49,
+          "EPS Growth (%)": -27.93,
+          "PEG": -0.38
+        },
+        "2025": {
+          "Gross Profit Margin (%)": 3.07,
+          "Net Profit Margin (%)": 0.66,
+          "EPS Growth (%)": 31.81,
+          "PEG": 0.27
+        },
+        "2024": {
+          "Gross Profit Margin (%)": 2.71,
+          "Net Profit Margin (%)": 0.44,
+          "EPS Growth (%)": 180.18,
+          "PEG": 0.03
+        },
+        "2023": {
+          "Gross Profit Margin (%)": 2.21,
+          "Net Profit Margin (%)": 0.17,
+          "EPS Growth (%)": -93.43,
+          "PEG": -0.1
+        }
+      },
+      "source_url": "https://dps.psx.com.pk/company/PSO",
+      "source_html_sha256": "63e0e9461f3d899f9dd5b9cfe69a36f33a39363b1627664f7aabd4f6ed375321"
+    },
+    "SAZEW": {
+      "ticker": "SAZEW",
+      "quote_close_pkr": 1486.81,
+      "quote_date": "2026-11-13",
+      "psx_sector_text": null,
+      "shares_outstanding": 60445961.0,
+      "free_float_shares": 21156087.0,
+      "free_float_pct": 35.0,
+      "face_value_pkr": 10.0,
+      "market_cap_pkr": 89871659270.0,
+      "pe_ttm": 3.87,
+      "annual_summary": {
+        "2026": {
+          "Sales": 191715354.0,
+          "Profit after Taxation": 23604643.0,
+          "EPS": 390.51
+        },
+        "2025": {
+          "Sales": 108694500.0,
+          "Profit after Taxation": 16336201.0,
+          "EPS": 270.26
+        },
+        "2024": {
+          "Sales": 57642469.0,
+          "Profit after Taxation": 7935677.0,
+          "EPS": 131.29
+        },
+        "2023": {
+          "Sales": 18174297.0,
+          "Profit after Taxation": 995077.0,
+          "EPS": 16.46
+        }
+      },
+      "ratio_summary": {
+        "2026": {
+          "Gross Profit Margin (%)": 24.24,
+          "Net Profit Margin (%)": 12.31,
+          "EPS Growth (%)": 44.49,
+          "PEG": 0.12
+        },
+        "2025": {
+          "Gross Profit Margin (%)": 29.11,
+          "Net Profit Margin (%)": 15.03,
+          "EPS Growth (%)": 105.85,
+          "PEG": 0.04
+        },
+        "2024": {
+          "Gross Profit Margin (%)": 27.14,
+          "Net Profit Margin (%)": 13.77,
+          "EPS Growth (%)": 697.63,
+          "PEG": 0.01
+        },
+        "2023": {
+          "Gross Profit Margin (%)": 14.03,
+          "Net Profit Margin (%)": 5.48,
+          "EPS Growth (%)": 744.1,
+          "PEG": 0.0
+        }
+      },
+      "source_url": "https://dps.psx.com.pk/company/SAZEW",
+      "source_html_sha256": "5901026893b952b2ce8562045b951fa61a0d7bfff183d849de5100bfa7c786c1"
+    },
+    "SEARL": {
+      "ticker": "SEARL",
+      "quote_close_pkr": 79.22,
+      "quote_date": "2026-11-13",
+      "psx_sector_text": null,
+      "shares_outstanding": 588218590.0,
+      "free_float_shares": 294109294.0,
+      "free_float_pct": 50.0,
+      "face_value_pkr": 10.0,
+      "market_cap_pkr": 46598676700.0,
+      "pe_ttm": 11.98,
+      "annual_summary": {
+        "2026": {
+          "Sales": 31641832.0,
+          "Profit after Taxation": 4003223.0,
+          "EPS": 6.81
+        },
+        "2025": {
+          "Sales": 24773372.0,
+          "Profit after Taxation": 434038.0,
+          "EPS": 0.74
+        },
+        "2024": {
+          "Sales": 25827210.0,
+          "Profit after Taxation": -3330859.0,
+          "EPS": -6.95
+        },
+        "2023": {
+          "Sales": 21641282.0,
+          "Profit after Taxation": 302137.0,
+          "EPS": 0.75
+        }
+      },
+      "ratio_summary": {
+        "2026": {
+          "Gross Profit Margin (%)": 52.94,
+          "Net Profit Margin (%)": 12.65,
+          "EPS Growth (%)": 820.27,
+          "PEG": 0.02
+        },
+        "2025": {
+          "Gross Profit Margin (%)": 50.81,
+          "Net Profit Margin (%)": 1.75,
+          "EPS Growth (%)": 110.65,
+          "PEG": 1.07
+        },
+        "2024": {
+          "Gross Profit Margin (%)": 48.62,
+          "Net Profit Margin (%)": -12.9,
+          "EPS Growth (%)": -1026.67,
+          "PEG": 0.01
+        },
+        "2023": {
+          "Gross Profit Margin (%)": 44.1,
+          "Net Profit Margin (%)": 1.4,
+          "EPS Growth (%)": -86.01,
+          "PEG": -0.59
+        }
+      },
+      "source_url": "https://dps.psx.com.pk/company/SEARL",
+      "source_html_sha256": "bddf6ced337a9055a88fd3bd5f0ec97c1405a408dc2a0773f30450bc6c4e3d4e"
+    },
+    "SNGP": {
+      "ticker": "SNGP",
+      "quote_close_pkr": 93.95,
+      "quote_date": "2026-11-13",
+      "psx_sector_text": null,
+      "shares_outstanding": 634216665.0,
+      "free_float_shares": 253686666.0,
+      "free_float_pct": 40.0,
+      "face_value_pkr": 10.0,
+      "market_cap_pkr": 59584655680.0,
+      "pe_ttm": 4.02,
+      "annual_summary": {
+        "2026": {
+          "Sales": 1113072594.0,
+          "Profit after Taxation": 14808703.0,
+          "EPS": 23.35
+        },
+        "2025": {
+          "Sales": 1408517267.0,
+          "Profit after Taxation": 14591947.0,
+          "EPS": 23.01
+        },
+        "2024": {
+          "Sales": 1532911219.0,
+          "Profit after Taxation": 18976540.0,
+          "EPS": 29.92
+        },
+        "2023": {
+          "Sales": 1459043969.0,
+          "Profit after Taxation": 10563704.0,
+          "EPS": 16.66
+        }
+      },
+      "ratio_summary": {
+        "2026": {
+          "Gross Profit Margin (%)": 6.13,
+          "Net Profit Margin (%)": 1.33,
+          "EPS Growth (%)": 1.48,
+          "PEG": 3.5
+        },
+        "2025": {
+          "Gross Profit Margin (%)": 5.71,
+          "Net Profit Margin (%)": 1.04,
+          "EPS Growth (%)": -23.09,
+          "PEG": -0.22
+        },
+        "2024": {
+          "Gross Profit Margin (%)": 2.9,
+          "Net Profit Margin (%)": 1.24,
+          "EPS Growth (%)": 79.59,
+          "PEG": 0.05
+        },
+        "2023": {
+          "Gross Profit Margin (%)": 8.74,
+          "Net Profit Margin (%)": 0.72,
+          "EPS Growth (%)": 1.96,
+          "PEG": 1.21
+        }
+      },
+      "source_url": "https://dps.psx.com.pk/company/SNGP",
+      "source_html_sha256": "106cb25c981516ea0ed524fbbbb6adfe170a515cea3e83af7a96400a6e387112"
+    },
+    "SSGC": {
+      "ticker": "SSGC",
+      "quote_close_pkr": 23.82,
+      "quote_date": "2026-11-13",
+      "psx_sector_text": null,
+      "shares_outstanding": 880916309.0,
+      "free_float_shares": 336892131.0,
+      "free_float_pct": 38.24,
+      "face_value_pkr": 10.0,
+      "market_cap_pkr": 20983426480.0,
+      "pe_ttm": 22.26,
+      "annual_summary": {
+        "2026": {
+          "Sales": 349091616.0,
+          "Profit after Taxation": 938663.0,
+          "EPS": 1.07
+        },
+        "2025": {
+          "Sales": 435073670.0,
+          "Profit after Taxation": 2689308.0,
+          "EPS": 3.05
+        },
+        "2024": {
+          "Sales": 465869723.0,
+          "Profit after Taxation": 6839126.0,
+          "EPS": 7.76
+        },
+        "2023": {
+          "Sales": 451479771.0,
+          "Profit after Taxation": -1601133.0,
+          "EPS": -1.82
+        }
+      },
+      "ratio_summary": {
+        "2026": {
+          "Gross Profit Margin (%)": 1.62,
+          "Net Profit Margin (%)": 0.27,
+          "EPS Growth (%)": -64.92,
+          "PEG": -0.46
+        },
+        "2025": {
+          "Gross Profit Margin (%)": 2.53,
+          "Net Profit Margin (%)": 0.62,
+          "EPS Growth (%)": -60.7,
+          "PEG": -0.23
+        },
+        "2024": {
+          "Gross Profit Margin (%)": 2.23,
+          "Net Profit Margin (%)": 1.47,
+          "EPS Growth (%)": 526.37,
+          "PEG": 0.0
+        },
+        "2023": {
+          "Gross Profit Margin (%)": 6.24,
+          "Net Profit Margin (%)": -0.35,
+          "EPS Growth (%)": 85.99,
+          "PEG": -0.05
+        }
+      },
+      "source_url": "https://dps.psx.com.pk/company/SSGC",
+      "source_html_sha256": "97c7523ba4add9c7fd92fefdc304cbc70839760dddfec3ec677dd338a85f0a4b"
+    },
+    "SYS": {
+      "ticker": "SYS",
+      "quote_close_pkr": 114.57,
+      "quote_date": "2026-11-13",
+      "psx_sector_text": null,
+      "shares_outstanding": 1530982855.0,
+      "free_float_shares": 995138856.0,
+      "free_float_pct": 65.0,
+      "face_value_pkr": 2.0,
+      "market_cap_pkr": 175404705700.0,
+      "pe_ttm": 24.53,
+      "annual_summary": {
+        "2025": {
+          "Sales": 44230607.0,
+          "Profit after Taxation": 8019014.0,
+          "EPS": 5.46
+        },
+        "2024": {
+          "Sales": 38526984.0,
+          "Profit after Taxation": 6115297.0,
+          "EPS": 4.19
+        },
+        "2023": {
+          "Sales": 32037995.0,
+          "Profit after Taxation": 8559160.0,
+          "EPS": 29.41
+        },
+        "2022": {
+          "Sales": 20644765.0,
+          "Profit after Taxation": 6299837.0,
+          "EPS": 22.44
+        }
+      },
+      "ratio_summary": {
+        "2025": {
+          "Gross Profit Margin (%)": 26.77,
+          "Net Profit Margin (%)": 18.13,
+          "EPS Growth (%)": 30.31,
+          "PEG": 1.03
+        },
+        "2024": {
+          "Gross Profit Margin (%)": 24.82,
+          "Net Profit Margin (%)": 15.87,
+          "EPS Growth (%)": -85.75,
+          "PEG": -1.73
+        },
+        "2023": {
+          "Gross Profit Margin (%)": 30.36,
+          "Net Profit Margin (%)": 26.72,
+          "EPS Growth (%)": 31.06,
+          "PEG": 0.46
+        },
+        "2022": {
+          "Gross Profit Margin (%)": 32.72,
+          "Net Profit Margin (%)": 30.52,
+          "EPS Growth (%)": 86.07,
+          "PEG": 0.25
+        }
+      },
+      "source_url": "https://dps.psx.com.pk/company/SYS",
+      "source_html_sha256": "e3e8980ea845d9a66f7b5c83711f5b09338e2f402ea4186638abc0f2aa661a3b"
+    },
+    "TREET": {
+      "ticker": "TREET",
+      "quote_close_pkr": 25.98,
+      "quote_date": "2026-11-13",
+      "psx_sector_text": null,
+      "shares_outstanding": 371028814.0,
+      "free_float_shares": 204065848.0,
+      "free_float_pct": 55.0,
+      "face_value_pkr": 10.0,
+      "market_cap_pkr": 9639328590.0,
+      "pe_ttm": 8.96,
+      "annual_summary": {
+        "2026": {
+          "Sales": 13863546.0,
+          "Profit after Taxation": 1066119.0,
+          "EPS": 2.87
+        },
+        "2025": {
+          "Sales": 12591060.0,
+          "Profit after Taxation": 1045520.0,
+          "EPS": 2.82
+        },
+        "2024": {
+          "Sales": 10935371.0,
+          "Profit after Taxation": -107371.0,
+          "EPS": -0.35
+        },
+        "2023": {
+          "Sales": 10173875.0,
+          "Profit after Taxation": 133453.0,
+          "EPS": 0.61
+        }
+      },
+      "ratio_summary": {
+        "2026": {
+          "Gross Profit Margin (%)": 39.97,
+          "Net Profit Margin (%)": 7.69,
+          "EPS Growth (%)": 1.77,
+          "PEG": 4.93
+        },
+        "2025": {
+          "Gross Profit Margin (%)": 36.51,
+          "Net Profit Margin (%)": 8.3,
+          "EPS Growth (%)": 905.71,
+          "PEG": 0.01
+        },
+        "2024": {
+          "Gross Profit Margin (%)": 29.68,
+          "Net Profit Margin (%)": -0.98,
+          "EPS Growth (%)": -157.38,
+          "PEG": 0.28
+        },
+        "2023": {
+          "Gross Profit Margin (%)": 32.05,
+          "Net Profit Margin (%)": 1.31,
+          "EPS Growth (%)": -87.5,
+          "PEG": -0.3
+        }
+      },
+      "source_url": "https://dps.psx.com.pk/company/TREET",
+      "source_html_sha256": "32a5b41f4ef350823584fcd3c529e1faa266f0291d26ac8e4738e1433e953a84"
+    }
+  }
+}
