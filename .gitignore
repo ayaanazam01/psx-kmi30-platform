@@ -52,6 +52,7 @@ htmlcov/
 .env
 .env.*
 !.env.example
+!frontend/.env.production
 *.pem
 *.key
 *.p12
@@ -67,8 +68,13 @@ frontend/.vercel/
 
 # Large Raw PDFs, OCR, Extraction & Processing Artifacts
 Reports/
+Reports_Quarterly/
 /ocr/
+*.zip
+psx_kmi30_2018plus*/
+/manifest.csv
 data/raw/reports/
+data/backups/
 data/inbox/
 data/extracted/
 data/normalized/
@@ -76,3 +82,5 @@ data/processed/
 data/exports/
 data/quarantine/
 data/staged/
+.vercel
+.env*

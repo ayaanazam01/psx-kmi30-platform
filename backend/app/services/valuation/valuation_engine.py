@@ -40,6 +40,7 @@ from backend.app.models.fundamental_metric import FundamentalMetric
 from backend.app.models.market_data import CorporateAction
 from backend.app.models.valuation import ValuationRun
 from backend.app.services.market_data.price_fetcher import load_macro_rates
+from backend.app.services.ratios.fundamental_engine import compute_company_ttm_snapshot
 
 logger = logging.getLogger(__name__)
 
@@ -48,6 +49,16 @@ logger = logging.getLogger(__name__)
 # ---------------------------------------------------------------------------
 
 BANK_SECTOR_CODES = {"Commercial Banks", "COMMERCIAL_BANKS"}
+CYCLICAL_SECTORS = {
+    "CEMENT",
+    "AUTO_ASSEMBLER",
+    "AUTOMOBILE_ASSEMBLER",
+    "REFINERY",
+    "E_AND_P",
+    "OMC",
+    "FERTILIZER",
+    "TEXTILE_COMPOSITE",
+}
 
 
 def blume_adjust_beta(raw_beta: float) -> float:
@@ -115,9 +126,10 @@ def default_wacc_from_settings(
         sector_code=sector_code,
     )
 
-METHODOLOGY_VERSION = "v2.0.0"
-MARKET_SUMMARY_PATH = Path("C:/FYP2/data/processed/market_summary.json")
-VALUATION_SUMMARY_PATH = Path("C:/FYP2/data/processed/valuation_summary.json")
+_ROOT_DIR = Path(__file__).resolve().parents[4]
+METHODOLOGY_VERSION = "v2.1.0"
+MARKET_SUMMARY_PATH = _ROOT_DIR / "data/processed/market_summary.json"
+VALUATION_SUMMARY_PATH = _ROOT_DIR / "data/processed/valuation_summary.json"
 
 CIRCULAR_DEBT_DSO_NORM: Dict[str, float] = {
     "OMC": 60.0,
@@ -168,11 +180,18 @@ def get_verified_company_history_with_meta(
     """
     all_stmts = (
         db.query(FinancialStatement)
-        .filter(FinancialStatement.company_id == company_id)
+        .filter(
+            FinancialStatement.company_id == company_id,
+            FinancialStatement.period_type.in_(("FY", "ANNUAL")),
+        )
         .order_by(FinancialStatement.fiscal_year.asc())
         .all()
     )
-    all_max_fy = max((st.fiscal_year for st in all_stmts), default=None)
+    ann_source_stmts = [
+        st for st in all_stmts
+        if "_quarterly_" not in (st.source_file_name or "").lower()
+    ]
+    all_max_fy = max((st.fiscal_year for st in (ann_source_stmts or all_stmts)), default=None)
 
     verified_stmts = [st for st in all_stmts if _is_statement_verified(st)]
     blocked_count = len(all_stmts) - len(verified_stmts)
@@ -541,6 +560,78 @@ def compute_circular_debt_haircut(
     }
 
 
+def compute_cyclical_cycle_anchors(
+    hist: Dict[int, Dict[str, float]],
+    current_facts: Dict[str, float],
+    ttm_facts: Optional[Dict[str, float]] = None,
+    eff_tax: float = STATUTORY_TAX_FALLBACK,
+) -> Optional[Dict[str, Any]]:
+    """
+    Compute 5-to-8-year through-the-cycle median EBIT margin, CapEx/Revenue, and D&A/Revenue
+    across VERIFIED annual statements to eliminate boom/trough DCF extrapolation.
+    """
+    sorted_yrs = sorted(hist.keys())[-8:]
+    ebit_margins: List[float] = []
+    capex_ratios: List[float] = []
+    da_ratios: List[float] = []
+    years_used: List[int] = []
+
+    for y in sorted_yrs:
+        yf = hist[y]
+        rev = float(yf.get("turnover_net") or 0.0)
+        ebit = _derive_ebit(yf)
+        if rev <= 0 or ebit is None:
+            continue
+        em = max(-0.50, min(0.80, ebit / rev))
+        ebit_margins.append(em)
+        years_used.append(y)
+        if yf.get("capex") is not None:
+            capex_ratios.append(max(0.0, min(0.50, abs(float(yf["capex"])) / rev)))
+        if yf.get("depreciation_amortisation") is not None:
+            da_ratios.append(max(0.0, min(0.30, abs(float(yf["depreciation_amortisation"])) / rev)))
+
+    if len(ebit_margins) < 3:
+        return None
+
+    med_margin = statistics.median(ebit_margins)
+    med_capex = statistics.median(capex_ratios) if capex_ratios else 0.03
+
+    cur_src = (
+        ttm_facts
+        if (ttm_facts and (ttm_facts.get("turnover_net") or 0.0) > 0 and _derive_ebit(ttm_facts) is not None)
+        else current_facts
+    )
+    cur_rev = float(cur_src.get("turnover_net") or 0.0)
+    cur_ebit = _derive_ebit(cur_src)
+    cur_margin = max(-0.50, min(0.80, cur_ebit / cur_rev)) if (cur_rev > 0 and cur_ebit is not None) else med_margin
+    cur_capex = (
+        max(0.0, min(0.50, abs(float(cur_src["capex"])) / cur_rev))
+        if (cur_rev > 0 and cur_src.get("capex") is not None)
+        else med_capex
+    )
+    if da_ratios:
+        med_da = statistics.median(da_ratios)
+    elif cur_rev > 0 and abs(float(cur_src.get("depreciation_amortisation") or 0.0)) > 0:
+        med_da = max(0.0, min(0.30, abs(float(cur_src["depreciation_amortisation"])) / cur_rev))
+    elif cur_rev > 0 and abs(float(cur_src.get("ppe") or 0.0)) > 0:
+        # Realistic ~7% annual depreciation on net PPE instead of an arbitrary 3% of pass-through OMC revenue
+        med_da = max(0.0005, min(0.03, (0.07 * abs(float(cur_src["ppe"]))) / cur_rev))
+    else:
+        med_da = med_capex
+
+    return {
+        "years_count": len(ebit_margins),
+        "years_used": years_used,
+        "base_revenue_pkr": cur_rev,
+        "current_ebit_margin": round(cur_margin, 6),
+        "median_ebit_margin": round(med_margin, 6),
+        "current_capex_ratio": round(cur_capex, 6),
+        "median_capex_ratio": round(med_capex, 6),
+        "median_da_ratio": round(med_da, 6),
+        "eff_tax": eff_tax,
+    }
+
+
 def compute_fcff_dcf(
     base_fcff: float,
     stage1_growth: float,
@@ -554,8 +645,9 @@ def compute_fcff_dcf(
     shares_outstanding: float,
     turnover_pkr: Optional[float] = None,
     sector_code: str = "",
+    cyclical_anchors: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
-    """5-year Stage-1 linear fade to Terminal Value FCFF DCF with strict WACC/TV/Equity guards."""
+    """5-year Stage-1 linear fade (with optional cyclical margin/CapEx normalization) to Terminal Value FCFF DCF."""
     if base_fcff is None or base_fcff <= 0 or shares_outstanding <= 0 or wacc is None or wacc <= 0:
         return {
             "status": "INVALID",
@@ -593,16 +685,62 @@ def compute_fcff_dcf(
     max_tg = min(0.06, settings.MAX_TERMINAL_GROWTH, wacc - 0.03)
     tg = min(terminal_growth, max_tg)
 
+    use_cyclical = bool(
+        sector_code in CYCLICAL_SECTORS
+        and cyclical_anchors
+        and cyclical_anchors.get("years_count", 0) >= 3
+        and (cyclical_anchors.get("base_revenue_pkr") or 0.0) > 0
+    )
+
     pv_stage1 = 0.0
     fcff_t = base_fcff
     projected = []
-    for t in range(1, 6):
-        g_t = stage1_growth + (tg - stage1_growth) * ((t - 1) / 4.0)
-        fcff_t = fcff_t * (1.0 + g_t)
-        df = (1.0 + wacc) ** t
-        pv = fcff_t / df
-        pv_stage1 += pv
-        projected.append({"year": t, "growth": round(g_t, 4), "fcff_pkr": round(fcff_t, 2), "pv_pkr": round(pv, 2)})
+    if use_cyclical:
+        assert cyclical_anchors is not None
+        rev_t = float(cyclical_anchors["base_revenue_pkr"])
+        m0 = float(cyclical_anchors["current_ebit_margin"])
+        m_med = float(cyclical_anchors["median_ebit_margin"])
+        c0 = float(cyclical_anchors["current_capex_ratio"])
+        c_med = float(cyclical_anchors["median_capex_ratio"])
+        d_med = float(cyclical_anchors["median_da_ratio"])
+        t_eff_c = float(cyclical_anchors.get("eff_tax", STATUTORY_TAX_FALLBACK))
+        for t in range(1, 6):
+            g_t = stage1_growth + (tg - stage1_growth) * ((t - 1) / 4.0)
+            rev_t = rev_t * (1.0 + g_t)
+            m_t = m0 + (m_med - m0) * (t / 5.0)
+            c_t = c0 + (c_med - c0) * (t / 5.0)
+            fcff_t = rev_t * (m_t * (1.0 - t_eff_c) + d_med - c_t)
+            df = (1.0 + wacc) ** t
+            pv = fcff_t / df
+            pv_stage1 += pv
+            projected.append({
+                "year": t,
+                "growth": round(g_t, 4),
+                "ebit_margin": round(m_t, 4),
+                "capex_ratio": round(c_t, 4),
+                "fcff_pkr": round(fcff_t, 2),
+                "pv_pkr": round(pv, 2),
+            })
+    else:
+        for t in range(1, 6):
+            g_t = stage1_growth + (tg - stage1_growth) * ((t - 1) / 4.0)
+            fcff_t = fcff_t * (1.0 + g_t)
+            df = (1.0 + wacc) ** t
+            pv = fcff_t / df
+            pv_stage1 += pv
+            projected.append({"year": t, "growth": round(g_t, 4), "fcff_pkr": round(fcff_t, 2), "pv_pkr": round(pv, 2)})
+
+    if fcff_t <= 0:
+        return {
+            "status": "INVALID",
+            "reason": "NON_POSITIVE_TERMINAL_FCFF",
+            "intrinsic_value_pkr": None,
+            "unadjusted_fair_value": None,
+            "circular_debt_haircut_per_share": 0.0,
+            "adjusted_fair_value": None,
+            "circular_debt_haircut_pkr": 0.0,
+            "cyclical_normalization": cyclical_anchors if use_cyclical else None,
+        }
 
     tv = (fcff_t * (1.0 + tg)) / (wacc - tg)
     pv_tv = tv / ((1.0 + wacc) ** 5)
@@ -663,6 +801,7 @@ def compute_fcff_dcf(
             "equity_value_pkr": round(adj_eq_val, 2),
             "wacc_used": round(wacc, 5),
             "terminal_growth_used": round(tg, 5),
+            "cyclical_normalization": cyclical_anchors if use_cyclical else None,
             "projections": projected,
         }
 
@@ -682,6 +821,7 @@ def compute_fcff_dcf(
         "equity_value_pkr": round(adj_eq_val, 2),
         "wacc_used": round(wacc, 5),
         "terminal_growth_used": round(tg, 5),
+        "cyclical_normalization": cyclical_anchors if use_cyclical else None,
         "projections": projected,
     }
 
@@ -699,6 +839,7 @@ def compute_dcf_sensitivity_grid(
     shares_outstanding: float,
     turnover_pkr: Optional[float] = None,
     sector_code: str = "",
+    cyclical_anchors: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     wacc_steps = [round(max(0.08, base_wacc + d), 4) for d in (-0.02, -0.01, 0.0, 0.01, 0.02)]
     tg_steps = [0.015, 0.020, 0.025, 0.030, min(0.035, settings.MAX_TERMINAL_GROWTH)]
@@ -719,6 +860,7 @@ def compute_dcf_sensitivity_grid(
                 shares_outstanding=shares_outstanding,
                 turnover_pkr=turnover_pkr,
                 sector_code=sector_code,
+                cyclical_anchors=cyclical_anchors,
             )
             row_vals.append(res["intrinsic_value_pkr"])
         matrix.append(row_vals)
@@ -1116,14 +1258,51 @@ def run_valuation_pipeline(tickers: Optional[List[str]] = None) -> Dict[str, Any
             facts = hist.get(latest_yr, {}) if latest_yr else {}
             prev_facts = hist.get(latest_yr - 1, {}) if (latest_yr and (latest_yr - 1) in hist) else {}
 
+            ttm_snap: Dict[str, Any] = {"has_ttm": False, "base_period": f"FY{latest_yr}" if latest_yr else None}
+            if gate_meta.get("status") == "OK":
+                ttm_snap = compute_company_ttm_snapshot(
+                    db,
+                    comp,
+                    sec.code,
+                    preferred_basis=basis,
+                    market_price_pkr=price,
+                )
+
+            has_ttm = bool(ttm_snap.get("has_ttm"))
+            ttm_facts = ttm_snap.get("ttm_facts") if has_ttm else None
             da_ok, _ = check_da_sanity(facts) if facts else (True, None)
-            pat = (facts.get("profit_attributable_owners") or facts.get("profit_after_tax")) if facts else None
-            te = facts.get("total_equity") if facts else None
-            debt = _derive_debt(facts) if facts else 0.0
-            cash = (abs(facts.get("cash_and_equivalents", 0.0)) + abs(facts.get("short_term_investments", 0.0))) if facts else 0.0
-            ebit = _derive_ebit(facts) if facts else None
+
+            pat = (
+                ttm_snap.get("ttm_pat_pkr")
+                if (has_ttm and ttm_snap.get("ttm_pat_pkr") is not None)
+                else ((facts.get("profit_attributable_owners") or facts.get("profit_after_tax")) if facts else None)
+            )
+            te = (
+                ttm_snap.get("latest_equity_pkr")
+                if (ttm_snap.get("latest_equity_pkr") is not None)
+                else (facts.get("total_equity") if facts else None)
+            )
+            debt = (
+                float(ttm_snap["latest_debt_pkr"])
+                if ttm_snap.get("latest_debt_pkr") is not None
+                else (_derive_debt(facts) if facts else 0.0)
+            )
+            cash = (
+                float(ttm_snap["latest_cash_pkr"])
+                if ttm_snap.get("latest_cash_pkr") is not None
+                else ((abs(facts.get("cash_and_equivalents", 0.0)) + abs(facts.get("short_term_investments", 0.0))) if facts else 0.0)
+            )
+            ebit = (
+                ttm_snap.get("ttm_ebit_pkr")
+                if (has_ttm and ttm_snap.get("ttm_ebit_pkr") is not None)
+                else (_derive_ebit(facts) if facts else None)
+            )
             depr = abs(facts.get("depreciation_amortisation", 0.0)) if facts else 0.0
-            ebitda = (ebit + depr) if (ebit is not None and da_ok) else None
+            ebitda = (
+                ttm_snap.get("ttm_ebitda_pkr")
+                if (has_ttm and ttm_snap.get("ttm_ebitda_pkr") is not None and da_ok)
+                else ((ebit + depr) if (ebit is not None and da_ok) else None)
+            )
 
             pe = (mcap / pat) if (mcap and pat and pat > 0 and 1.0 < mcap / pat < 100.0) else None
             pb = (mcap / te) if (mcap and te and te > 0 and 0.1 < mcap / te < 30.0) else None
@@ -1158,6 +1337,8 @@ def run_valuation_pipeline(tickers: Optional[List[str]] = None) -> Dict[str, Any
                 "latest_yr": latest_yr,
                 "facts": facts,
                 "prev_facts": prev_facts,
+                "ttm": ttm_snap,
+                "ttm_facts": ttm_facts,
                 "mkt": mkt,
                 "price": price,
                 "shares": shares,
@@ -1198,6 +1379,8 @@ def run_valuation_pipeline(tickers: Optional[List[str]] = None) -> Dict[str, Any
             hist: Dict[int, Dict[str, float]] = snap["hist"]
             facts: Dict[str, float] = snap["facts"]
             gate_meta: Dict[str, Any] = snap["gate_meta"]
+            ttm_snap: Dict[str, Any] = snap["ttm"]
+            has_ttm: bool = bool(ttm_snap.get("has_ttm"))
             price = snap["price"]
             shares = snap["shares"]
             mcap = snap["mcap"]
@@ -1271,7 +1454,8 @@ def run_valuation_pipeline(tickers: Optional[List[str]] = None) -> Dict[str, Any
             fin_cost = abs(facts.get("finance_cost", 0.0))
 
             kd_raw = compute_kd(fin_cost, avg_debt) if (fin_cost > 0 and avg_debt > 0) else None
-            kd = min(0.24, max(0.06, kd_raw)) if kd_raw is not None else None
+            # Corporate pre-tax borrowing cost in Pakistan cannot sit below sovereign risk-free rate (SBP/PIB floor)
+            kd = min(0.26, max(rf, kd_raw)) if kd_raw is not None else None
 
             if is_bank:
                 wacc = None
@@ -1317,9 +1501,26 @@ def run_valuation_pipeline(tickers: Optional[List[str]] = None) -> Dict[str, Any
                     cagr = (r1 / r0) ** (1.0 / (y1 - y0)) - 1.0
                     hist_rev_growth = max(-0.04, min(0.14, cagr))
 
-            cash_total = abs(facts.get("cash_and_equivalents", 0.0)) + abs(facts.get("short_term_investments", 0.0))
-            trade_debts = abs(facts.get("trade_debts", 0.0))
-            turnover_latest = abs(facts.get("turnover_net", 0.0))
+            cash_total = (
+                float(ttm_snap["latest_cash_pkr"])
+                if ttm_snap.get("latest_cash_pkr") is not None
+                else (abs(facts.get("cash_and_equivalents", 0.0)) + abs(facts.get("short_term_investments", 0.0)))
+            )
+            debt_curr_bs = (
+                float(ttm_snap["latest_debt_pkr"])
+                if ttm_snap.get("latest_debt_pkr") is not None
+                else debt_curr
+            )
+            trade_debts = (
+                float(ttm_snap["latest_trade_debts_pkr"])
+                if ttm_snap.get("latest_trade_debts_pkr") is not None
+                else abs(facts.get("trade_debts", 0.0))
+            )
+            turnover_latest = (
+                float(ttm_snap["ttm_revenue_pkr"])
+                if (has_ttm and ttm_snap.get("ttm_revenue_pkr"))
+                else abs(facts.get("turnover_net", 0.0))
+            )
             minority = abs(facts.get("non_controlling_interest", 0.0))
 
             # Winsorized Sector Median Multiples
@@ -1330,10 +1531,32 @@ def run_valuation_pipeline(tickers: Optional[List[str]] = None) -> Dict[str, Any
             med_pb = statistics.median(sec_pb_list) if len(sec_pb_list) >= 2 else univ_med_pb
             med_ev = statistics.median(sec_ev_list) if len(sec_ev_list) >= 2 else univ_med_ev
 
-            pat = facts.get("profit_attributable_owners") or facts.get("profit_after_tax")
-            te = facts.get("total_equity")
-            ebit = _derive_ebit(facts)
-            ebitda = (ebit + abs(facts.get("depreciation_amortisation", 0.0))) if (ebit is not None and not da_anomaly) else None
+            pat = (
+                ttm_snap.get("ttm_pat_pkr")
+                if (has_ttm and ttm_snap.get("ttm_pat_pkr") is not None)
+                else (facts.get("profit_attributable_owners") or facts.get("profit_after_tax"))
+            )
+            te = (
+                ttm_snap.get("latest_equity_pkr")
+                if ttm_snap.get("latest_equity_pkr") is not None
+                else facts.get("total_equity")
+            )
+            ebit = (
+                ttm_snap.get("ttm_ebit_pkr")
+                if (has_ttm and ttm_snap.get("ttm_ebit_pkr") is not None)
+                else _derive_ebit(facts)
+            )
+            ebitda = (
+                ttm_snap.get("ttm_ebitda_pkr")
+                if (has_ttm and ttm_snap.get("ttm_ebitda_pkr") is not None and not da_anomaly)
+                else ((ebit + abs(facts.get("depreciation_amortisation", 0.0))) if (ebit is not None and not da_anomaly) else None)
+            )
+
+            cyclical_anchors = (
+                compute_cyclical_cycle_anchors(hist, facts, ttm_facts=snap.get("ttm_facts"), eff_tax=eff_tax)
+                if (not is_bank and sec.code in CYCLICAL_SECTORS and not da_anomaly)
+                else None
+            )
 
             rel_candidates: List[float] = []
             rel_used_multiples: List[str] = []
@@ -1344,7 +1567,7 @@ def run_valuation_pipeline(tickers: Optional[List[str]] = None) -> Dict[str, Any
                 rel_candidates.append((te / shares) * med_pb)
                 rel_used_multiples.append("P/B")
             if not is_bank and not da_anomaly and ebitda and ebitda > 0:
-                rel_ev_eq = (ebitda * med_ev) + cash_total - debt_curr - minority
+                rel_ev_eq = (ebitda * med_ev) + cash_total - debt_curr_bs - minority
                 if rel_ev_eq > 0:
                     rel_candidates.append(rel_ev_eq / shares)
                     rel_used_multiples.append("EV/EBITDA")
@@ -1457,13 +1680,14 @@ def run_valuation_pipeline(tickers: Optional[List[str]] = None) -> Dict[str, Any
                             terminal_growth=sc["tg"],
                             wacc=sc_wacc,
                             cash_pkr=cash_total,
-                            total_debt_pkr=debt_curr,
+                            total_debt_pkr=debt_curr_bs,
                             minority_interest_pkr=minority,
                             trade_debts_pkr=trade_debts,
                             circular_debt_haircut=sc["haircut"],
                             shares_outstanding=shares,
                             turnover_pkr=turnover_latest,
                             sector_code=sec.code,
+                            cyclical_anchors=cyclical_anchors,
                         )
                         sc_models["DCF_FCFF"] = dcf
                         if sc_cd_info is not None and "circular_debt_detail" not in dcf:
@@ -1477,13 +1701,14 @@ def run_valuation_pipeline(tickers: Optional[List[str]] = None) -> Dict[str, Any
                                 base_wacc=sc_wacc,
                                 base_tg=sc["tg"],
                                 cash_pkr=cash_total,
-                                total_debt_pkr=debt_curr,
+                                total_debt_pkr=debt_curr_bs,
                                 minority_interest_pkr=minority,
                                 trade_debts_pkr=trade_debts,
                                 circular_debt_haircut=sc["haircut"],
                                 shares_outstanding=shares,
                                 turnover_pkr=turnover_latest,
                                 sector_code=sec.code,
+                                cyclical_anchors=cyclical_anchors,
                             )
                     else:
                         sc_models["DCF_FCFF"] = {"status": "INVALID", "reason": "NON_POSITIVE_OR_MISSING_FCFF", "intrinsic_value_pkr": None}
@@ -1580,6 +1805,26 @@ def run_valuation_pipeline(tickers: Optional[List[str]] = None) -> Dict[str, Any
                             **out,
                         }
 
+                ttm_summary_payload = {
+                    k: ttm_snap.get(k)
+                    for k in (
+                        "base_period",
+                        "latest_bs_period",
+                        "ttm_revenue_pkr",
+                        "ttm_ebit_pkr",
+                        "ttm_ebitda_pkr",
+                        "ttm_pat_pkr",
+                        "ttm_eps",
+                        "ttm_cfo_pkr",
+                        "ttm_fcf_pkr",
+                        "ttm_pe",
+                        "ttm_ev_ebitda",
+                        "ttm_roe",
+                        "dso_days",
+                        "fcf_to_pat_conversion",
+                    )
+                } if has_ttm else None
+
                 params_payload = {
                     "status": blend["status"],
                     "fair_value": sc_iv,
@@ -1587,6 +1832,10 @@ def run_valuation_pipeline(tickers: Optional[List[str]] = None) -> Dict[str, Any
                     "basis": snap["basis"],
                     "latest_fiscal_year": snap["latest_yr"],
                     "all_max_fiscal_year": gate_meta.get("all_max_fy"),
+                    "base_period": ttm_snap.get("base_period") or f"FY{snap['latest_yr']}",
+                    "has_ttm": has_ttm,
+                    "ttm_metrics": ttm_summary_payload if sc_name == "BASE" else None,
+                    "cyclical_normalization": cyclical_anchors if sc_name == "BASE" else None,
                     "beta_adjusted": beta_adj,
                     "beta_note": beta_note,
                     "risk_free_rate": rf,
@@ -1685,6 +1934,10 @@ def run_valuation_pipeline(tickers: Optional[List[str]] = None) -> Dict[str, Any
                     "valuation_data_warning": gate_meta.get("valuation_data_warning"),
                     "verified_fy": snap["latest_yr"],
                     "all_max_fy": gate_meta.get("all_max_fy"),
+                    "base_period": ttm_snap.get("base_period") or f"FY{snap['latest_yr']}",
+                    "has_ttm": has_ttm,
+                    "cyclical_years": cyclical_anchors["years_count"] if cyclical_anchors else 0,
+                    "cycle_median_ebit_margin": cyclical_anchors["median_ebit_margin"] if cyclical_anchors else None,
                     "basis": snap["basis"],
                     "price_pkr": round(float(price), 2),
                     "bear_intrinsic_pkr": bear_iv,

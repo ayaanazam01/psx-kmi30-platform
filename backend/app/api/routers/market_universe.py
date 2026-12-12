@@ -330,14 +330,14 @@ def get_company_market_data(
 
 
 FACTOR_WEIGHTS = {
-    "value_score": 0.20,
-    "quality_score": 0.20,
-    "growth_score": 0.12,
-    "balance_sheet_score": 0.12,
-    "cash_flow_score": 0.12,
-    "dividend_score": 0.08,
-    "momentum_score": 0.08,
-    "low_volatility_score": 0.08,
+    "cash_flow_score": 0.20,
+    "growth_score": 0.20,
+    "value_score": 0.16,
+    "quality_score": 0.14,
+    "momentum_score": 0.10,
+    "balance_sheet_score": 0.07,
+    "dividend_score": 0.07,
+    "low_volatility_score": 0.06,
 }
 
 screener_router = APIRouter(prefix="/api/v1/screener", tags=["screener"])

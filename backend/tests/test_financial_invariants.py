@@ -5,6 +5,7 @@ from backend.app.services.ocr.pdf_extractor import (
     ExtractedStatement,
     _map_label,
     classify_statement_validation,
+    compute_fiscal_period_info,
     detect_scale,
     detect_statement_header,
     extract_statement_pages_from_rows,
@@ -234,3 +235,59 @@ def test_mebl_wrapped_revenue_label_and_intra_filing_scale_coherence():
         ExtractedLineItem("profit_after_tax", "PAT", 84_476.0, 34, "PL", 2023),
     ])
     assert _candidate_rank(stmts[0], dominant_scale=1000.0) > _candidate_rank(summary_pl, dominant_scale=1000.0)
+
+
+def test_phase7_quarterly_ytd_vs_standalone_column_disambiguation():
+    """Phase 7: Verify fiscal period classification and 4-col YTD vs standalone 3M column selection."""
+    assert compute_fiscal_period_info("2025-03-31", fye_month_hint=6, is_interim=True) == (2025, "9M", True)
+    assert compute_fiscal_period_info("2025-09-30", fye_month_hint=12, is_interim=True) == (2025, "9M", True)
+    assert compute_fiscal_period_info("2025-12-31", fye_month_hint=6, is_interim=True) == (2026, "H1", True)
+
+    def _run_layout(ytd_first: bool):
+        # 4 numeric columns: two Nine Months YTD (900k / 750k) and two Three Months 3M (310k / 260k)
+        c1, c2, c3, c4 = (
+            (310.0, 390.0, 470.0, 550.0)
+            if ytd_first
+            else (470.0, 550.0, 310.0, 390.0)
+        )
+        h_left = "Nine months ended" if ytd_first else "Quarter ended"
+        h_right = "Three months ended" if ytd_first else "Nine months ended"
+        rows = [
+            [(50.0, 10.0, 300.0, 20.0, "Condensed Interim Statement of Profit or Loss (Un-audited)")],
+            [(305.0, 24.0, 440.0, 34.0, h_left), (465.0, 24.0, 600.0, 34.0, h_right)],
+            [(310.0, 38.0, 345.0, 48.0, "2026"), (390.0, 38.0, 425.0, 48.0, "2025"), (470.0, 38.0, 505.0, 48.0, "2026"), (550.0, 38.0, 585.0, 48.0, "2025")],
+            [(50.0, 60.0, 170.0, 70.0, "Turnover - net"), (c1, 60.0, c1 + 45, 70.0, "900,000"), (c2, 60.0, c2 + 45, 70.0, "750,000"), (c3, 60.0, c3 + 45, 70.0, "310,000"), (c4, 60.0, c4 + 45, 70.0, "260,000")],
+            [(50.0, 78.0, 170.0, 88.0, "Cost of sales"), (c1, 78.0, c1 + 45, 88.0, "(600,000)"), (c2, 78.0, c2 + 45, 88.0, "(510,000)"), (c3, 78.0, c3 + 45, 88.0, "(210,000)"), (c4, 78.0, c4 + 45, 88.0, "(180,000)")],
+            [(50.0, 96.0, 170.0, 106.0, "Gross profit"), (c1, 96.0, c1 + 45, 106.0, "300,000"), (c2, 96.0, c2 + 45, 106.0, "240,000"), (c3, 96.0, c3 + 45, 106.0, "100,000"), (c4, 96.0, c4 + 45, 106.0, "80,000")],
+            [(50.0, 114.0, 170.0, 124.0, "Profit before taxation"), (c1, 114.0, c1 + 45, 124.0, "200,000"), (c2, 114.0, c2 + 45, 124.0, "150,000"), (c3, 114.0, c3 + 45, 124.0, "70,000"), (c4, 114.0, c4 + 45, 124.0, "50,000")],
+            [(50.0, 132.0, 170.0, 142.0, "Taxation"), (c1, 132.0, c1 + 45, 142.0, "(70,000)"), (c2, 132.0, c2 + 45, 142.0, "(50,000)"), (c3, 132.0, c3 + 45, 142.0, "(25,000)"), (c4, 132.0, c4 + 45, 142.0, "(18,000)")],
+            [(50.0, 150.0, 170.0, 160.0, "Profit after taxation"), (c1, 150.0, c1 + 45, 160.0, "130,000"), (c2, 150.0, c2 + 45, 160.0, "100,000"), (c3, 150.0, c3 + 45, 160.0, "45,000"), (c4, 150.0, c4 + 45, 160.0, "32,000")],
+        ]
+        return extract_statement_pages_from_rows(
+            pages_rows=[(3, rows)],
+            stmt_type="PL",
+            basis="CONSOLIDATED",
+            default_current_yr=2026,
+            period_end_date="2026-09-30",
+            reporting_scale=1000.0,
+            source_file="q.pdf",
+            source_sha256="a" * 64,
+            ticker="FFC",
+            extraction_method="PYMUPDF_COORDS",
+            sector_code="FERTILIZER",
+            source_fiscal_year=2026,
+            is_interim=True,
+            fye_month_hint=12,
+        )
+
+    for layout in (True, False):
+        stmts = _run_layout(layout)
+        assert len(stmts) >= 2
+        cur_st = next(s for s in stmts if s.fiscal_year == 2026)
+        pri_st = next(s for s in stmts if s.fiscal_year == 2025)
+        assert cur_st.period_type == "9M"
+        assert cur_st.is_cumulative_ytd is True
+        cur_map = {li.concept_code: li.reported_value for li in cur_st.line_items}
+        pri_map = {li.concept_code: li.reported_value for li in pri_st.line_items}
+        assert cur_map["turnover_net"] == 900_000.0
+        assert pri_map["turnover_net"] == 750_000.0

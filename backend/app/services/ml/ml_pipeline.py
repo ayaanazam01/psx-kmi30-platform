@@ -21,12 +21,14 @@ import datetime as dt
 import json
 import logging
 import math
+import statistics
 import uuid
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 import numpy as np
 import pandas as pd
+import xgboost as xgb
 from scipy.stats import spearmanr
 from sklearn.ensemble import RandomForestRegressor
 from sklearn.impute import SimpleImputer
@@ -43,12 +45,14 @@ from backend.app.models.market_data import MarketObservation
 from backend.app.models.quant import MLExperimentRun
 
 logger = logging.getLogger(__name__)
-ML_RESULTS_PATH = Path("C:/FYP2/data/processed/ml_experiment_results.json")
+_ROOT_DIR = Path(__file__).resolve().parents[4]
+ML_RESULTS_PATH = _ROOT_DIR / "data/processed/ml_experiment_results.json"
 
 ROUND_TRIP_TX_COST = 0.0035  # 35 bps Pakistan equity brokerage + CDC/CGT/slippage proxy
 EMBARGO_DAYS = 45
 FORWARD_TRADING_DAYS = 63
 HORIZON_CALENDAR_PURGE_DAYS = 95
+ANNUAL_PERIOD_TYPES = {"FY", "ANNUAL"}
 
 FEATURE_COLUMNS = [
     "earnings_yield",
@@ -61,6 +65,14 @@ FEATURE_COLUMNS = [
     "momentum_6m",
     "momentum_12m",
     "volatility_6m",
+    # Phase 7: Quarterly momentum, 8-year cycle positioning, & circular-debt/cash-quality features
+    "qtr_revenue_growth_yoy",
+    "qtr_eps_acceleration",
+    "seq_ebit_margin_expansion",
+    "roe_vs_cycle_median",
+    "ebit_margin_vs_cycle_median",
+    "dso_days",
+    "fcf_to_pat_conversion",
 ]
 
 
@@ -72,9 +84,33 @@ def _winsorize_cs(series: pd.Series, lo: float = 0.05, hi: float = 0.95) -> pd.S
     return series.clip(lower=q_lo, upper=q_hi)
 
 
+def _is_stmt_verified(st: FinancialStatement) -> bool:
+    if (st.validation_status or "").upper() == "VERIFIED":
+        return True
+    return bool(
+        (st.manual_verification_status or "").upper() == "APPROVED"
+        and st.audit_notes
+        and st.audit_notes.strip()
+    )
+
+
+def _derive_ebit_facts(facts: Dict[str, float]) -> Optional[float]:
+    if facts.get("operating_profit_ebit") is not None:
+        return float(facts["operating_profit_ebit"])
+    pblt = facts.get("profit_before_levy_and_tax")
+    if pblt is None:
+        pbt = facts.get("profit_before_tax")
+        levy = facts.get("levy_final_tax")
+        pblt = (pbt + abs(levy)) if (pbt is not None and levy is not None and abs(levy) > 0) else pbt
+    if pblt is not None:
+        return float(pblt) + abs(facts.get("finance_cost", 0.0))
+    return None
+
+
 def build_point_in_time_panel(db) -> pd.DataFrame:
     """
-    Construct panel keyed by (signal_date, ticker) strictly obeying filing_date <= signal_date.
+    Construct panel keyed by (signal_date, ticker) strictly obeying
+    (publication_date or filing_date) <= signal_date across VERIFIED annual and quarterly statements.
     """
     companies = db.query(Company, Sector).join(Sector, Company.sector_id == Sector.id).order_by(Company.ticker).all()
 
@@ -103,35 +139,83 @@ def build_point_in_time_panel(db) -> pd.DataFrame:
     if not all_dates:
         return pd.DataFrame()
 
-    # Preload statements + line items grouped by (company_id, fiscal_year, basis)
-    stmt_snapshots: Dict[int, List[Dict[str, Any]]] = {}
+    # Preload VERIFIED statements separated into annual & quarterly buckets with publication_date
+    annual_snapshots: Dict[int, List[Dict[str, Any]]] = {}
+    interim_snapshots: Dict[int, List[Dict[str, Any]]] = {}
+    bs_snapshots: Dict[int, List[Dict[str, Any]]] = {}
+
     for comp, _ in companies:
         stmts = (
             db.query(FinancialStatement)
             .filter(FinancialStatement.company_id == comp.id)
-            .order_by(FinancialStatement.filing_date.asc())
+            .order_by(FinancialStatement.period_end_date.asc())
             .all()
         )
-        # Group by (fiscal_year, basis) -> combined facts & max filing_date
-        grouped: Dict[Tuple[int, str], Dict[str, Any]] = {}
-        for st in stmts:
-            grp = grouped.setdefault(
-                (st.fiscal_year, st.basis),
-                {"fiscal_year": st.fiscal_year, "basis": st.basis, "filing_date": st.filing_date, "facts": {}},
-            )
-            if st.filing_date > grp["filing_date"]:
-                grp["filing_date"] = st.filing_date
-            items = db.query(FinancialLineItem).filter(FinancialLineItem.statement_id == st.id).all()
-            for li in items:
-                if li.concept_code not in grp["facts"] or not li.is_comparative:
-                    grp["facts"][li.concept_code] = float(li.normalized_value_pkr)
+        stmts = [s for s in stmts if _is_stmt_verified(s)]
 
-        # Prefer CONSOLIDATED if both exist for a year, else keep available
+        ann_grouped: Dict[Tuple[int, str], Dict[str, Any]] = {}
+        int_grouped: Dict[Tuple[int, str, str], Dict[str, Any]] = {}
+        bs_list: List[Dict[str, Any]] = []
+
+        for st in stmts:
+            avail_dt = getattr(st, "publication_date", None) or st.filing_date
+            items = db.query(FinancialLineItem).filter(FinancialLineItem.statement_id == st.id).all()
+            facts_slice: Dict[str, float] = {}
+            for li in items:
+                if li.concept_code not in facts_slice or not li.is_comparative:
+                    facts_slice[li.concept_code] = float(li.normalized_value_pkr)
+
+            p_norm = "ANNUAL" if (st.period_type or "FY").upper() in ANNUAL_PERIOD_TYPES else st.period_type.upper()
+            if st.statement_type == "BS" and facts_slice:
+                bs_list.append({
+                    "fiscal_year": st.fiscal_year,
+                    "period_type": p_norm,
+                    "basis": st.basis,
+                    "period_end_date": st.period_end_date,
+                    "avail_date": avail_dt,
+                    "facts": facts_slice,
+                })
+
+            if p_norm == "ANNUAL":
+                grp = ann_grouped.setdefault(
+                    (st.fiscal_year, st.basis),
+                    {"fiscal_year": st.fiscal_year, "basis": st.basis, "filing_date": avail_dt, "period_end_date": st.period_end_date, "facts": {}},
+                )
+                if avail_dt > grp["filing_date"]:
+                    grp["filing_date"] = avail_dt
+                if st.period_end_date > grp["period_end_date"]:
+                    grp["period_end_date"] = st.period_end_date
+                for k, v in facts_slice.items():
+                    grp["facts"].setdefault(k, v)
+            else:
+                grp = int_grouped.setdefault(
+                    (st.fiscal_year, p_norm, st.basis),
+                    {
+                        "fiscal_year": st.fiscal_year,
+                        "period_type": p_norm,
+                        "basis": st.basis,
+                        "filing_date": avail_dt,
+                        "period_end_date": st.period_end_date,
+                        "is_cum_pl": False,
+                        "facts": {},
+                    },
+                )
+                if avail_dt > grp["filing_date"]:
+                    grp["filing_date"] = avail_dt
+                if st.period_end_date > grp["period_end_date"]:
+                    grp["period_end_date"] = st.period_end_date
+                if st.statement_type == "PL" and getattr(st, "is_cumulative_ytd", False):
+                    grp["is_cum_pl"] = True
+                for k, v in facts_slice.items():
+                    grp["facts"].setdefault(k, v)
+
         by_yr: Dict[int, Dict[str, Any]] = {}
-        for (fy, bas), payload in grouped.items():
+        for (fy, bas), payload in ann_grouped.items():
             if fy not in by_yr or (bas == "CONSOLIDATED" and len(payload["facts"]) >= 5):
                 by_yr[fy] = payload
-        stmt_snapshots[comp.id] = sorted(by_yr.values(), key=lambda x: x["filing_date"])
+        annual_snapshots[comp.id] = sorted(by_yr.values(), key=lambda x: (x["filing_date"], x["fiscal_year"]))
+        interim_snapshots[comp.id] = sorted(int_grouped.values(), key=lambda x: (x["filing_date"], x["period_end_date"]))
+        bs_snapshots[comp.id] = sorted(bs_list, key=lambda x: (x["avail_date"], x["period_end_date"]))
 
     # Quarterly rebalance dates across observed market span (leaving room for 63 trading days forward)
     sorted_mkt_dates = sorted(all_dates)
@@ -141,7 +225,7 @@ def build_point_in_time_panel(db) -> pd.DataFrame:
     cutoff_d = max_d - dt.timedelta(days=95)
     while cur_d <= cutoff_d:
         signal_dates.append(cur_d)
-        cur_d = cur_d + dt.timedelta(days=91)  # ~quarterly non-overlapping 63-trading-day horizon
+        cur_d = cur_d + dt.timedelta(days=91)
 
     rows: List[Dict[str, Any]] = []
     for sig_date in signal_dates:
@@ -150,7 +234,6 @@ def build_point_in_time_panel(db) -> pd.DataFrame:
             if df_p is None or len(df_p) < 150:
                 continue
 
-            # Nearest trading day on or before signal_date
             past_mask = df_p["date"] <= sig_date
             if past_mask.sum() < 127:
                 continue
@@ -172,37 +255,120 @@ def build_point_in_time_panel(db) -> pd.DataFrame:
             win_rets = df_p.loc[max(0, sig_idx - 126):sig_idx, "adj_close"].pct_change().dropna()
             vol_6m = float(win_rets.std() * math.sqrt(252)) if len(win_rets) >= 30 else None
 
-            # Anti-lookahead: ONLY statements with filing_date <= sig_date
-            eligible = [s for s in stmt_snapshots.get(comp.id, []) if s["filing_date"] <= sig_date]
-            if not eligible:
+            # Anti-lookahead: ONLY statements with (publication_date or filing_date) <= sig_date
+            eligible_ann = [s for s in annual_snapshots.get(comp.id, []) if s["filing_date"] <= sig_date]
+            eligible_int = [s for s in interim_snapshots.get(comp.id, []) if s["filing_date"] <= sig_date]
+            eligible_bs = [s for s in bs_snapshots.get(comp.id, []) if s["avail_date"] <= sig_date]
+            if not eligible_ann and not eligible_bs:
                 continue
-            latest_s = eligible[-1]
-            facts = latest_s["facts"]
-            prev_facts = eligible[-2]["facts"] if len(eligible) >= 2 else {}
+            if not eligible_ann:
+                continue
 
+            latest_s = eligible_ann[-1]
+            facts = latest_s["facts"]
+            prev_facts = eligible_ann[-2]["facts"] if len(eligible_ann) >= 2 else {}
+            latest_bs = eligible_bs[-1]["facts"] if eligible_bs else facts
+            avail_dt = latest_s["filing_date"]
+
+            # Attempt point-in-time TTM overlay if matching FY(t), YTD(t+1), YTD(t) all published <= sig_date
+            base_basis = latest_s["basis"]
+            fy_t = latest_s["fiscal_year"]
+            int_by_key = {(s["basis"], s["period_type"], s["fiscal_year"]): s for s in eligible_int}
+            ttm_facts: Optional[Dict[str, float]] = None
+            latest_int_cur = None
+            latest_int_pri = None
+            for pk in ("9M", "H1", "Q1"):
+                ic = int_by_key.get((base_basis, pk, fy_t + 1))
+                ip = int_by_key.get((base_basis, pk, fy_t))
+                if ic and ip and ic["is_cum_pl"] and ip["is_cum_pl"]:
+                    latest_int_cur, latest_int_pri = ic, ip
+                    if ic["filing_date"] > avail_dt:
+                        avail_dt = ic["filing_date"]
+                    ttm_facts = dict(latest_bs)
+                    for ck in ("turnover_net", "total_bank_income", "operating_profit_ebit", "profit_before_levy_and_tax", "levy_final_tax", "profit_before_tax", "finance_cost", "profit_after_tax", "profit_attributable_owners", "eps_basic", "net_cash_cfo", "capex"):
+                        vf, vc, vp = facts.get(ck), ic["facts"].get(ck), ip["facts"].get(ck)
+                        if vf is not None and vc is not None and vp is not None:
+                            ttm_facts[ck] = (abs(vf) + abs(vc) - abs(vp)) if ck == "capex" else (vf + vc - vp)
+                    break
+
+            flow_facts = ttm_facts if ttm_facts is not None else facts
             shares = comp.shares_outstanding
             mcap_at_t = (px_sig_unadj * shares) if (shares and shares > 0) else None
-            pat = facts.get("profit_attributable_owners") or facts.get("profit_after_tax")
-            te = facts.get("total_equity")
-            rev = facts.get("turnover_net") or facts.get("total_bank_income")
-            cfo = facts.get("net_cash_cfo")
-            debt = sum(abs(facts.get(k, 0.0)) for k in ("long_term_borrowings", "short_term_borrowings", "current_portion_lt_debt", "lease_liabilities"))
+            pat = flow_facts.get("profit_attributable_owners") or flow_facts.get("profit_after_tax")
+            te = latest_bs.get("total_equity")
+            rev = flow_facts.get("turnover_net") or flow_facts.get("total_bank_income")
+            cfo = flow_facts.get("net_cash_cfo")
+            capex = abs(flow_facts["capex"]) if flow_facts.get("capex") is not None else None
+            ebit = _derive_ebit_facts(flow_facts)
+            debt = sum(abs(latest_bs.get(k, 0.0)) for k in ("long_term_borrowings", "short_term_borrowings", "current_portion_lt_debt", "lease_liabilities"))
 
             ey = (pat / mcap_at_t) if (pat is not None and mcap_at_t and mcap_at_t > 0) else None
             bp = (te / mcap_at_t) if (te is not None and mcap_at_t and mcap_at_t > 0) else None
             roe = (pat / te) if (pat is not None and te and te > 0) else None
             npm = (pat / rev) if (pat is not None and rev and rev > 0) else None
+            cur_ebit_m = (ebit / rev) if (ebit is not None and rev and rev > 0) else None
             de = (debt / te) if (te and te > 0) else None
             cfo_ni = (cfo / pat) if (cfo is not None and pat and abs(pat) > 0) else None
 
-            prev_rev = prev_facts.get("turnover_net") or prev_facts.get("total_bank_income") if prev_facts else None
-            rev_g = ((rev - prev_rev) / prev_rev) if (rev is not None and prev_rev and prev_rev > 0) else None
+            ann_rev = facts.get("turnover_net") or facts.get("total_bank_income")
+            prev_rev = (prev_facts.get("turnover_net") or prev_facts.get("total_bank_income")) if prev_facts else None
+            rev_g = ((ann_rev - prev_rev) / prev_rev) if (ann_rev is not None and prev_rev and prev_rev > 0) else None
+
+            # Phase 7: Quarterly Earnings Momentum (strictly <= sig_date)
+            qtr_rev_g: Optional[float] = None
+            qtr_eps_acc: Optional[float] = None
+            seq_ebit_exp: Optional[float] = None
+            if latest_int_cur and latest_int_pri:
+                qr_c = latest_int_cur["facts"].get("turnover_net") or latest_int_cur["facts"].get("total_bank_income")
+                qr_p = latest_int_pri["facts"].get("turnover_net") or latest_int_pri["facts"].get("total_bank_income")
+                if qr_c is not None and qr_p and qr_p > 0:
+                    qtr_rev_g = (qr_c - qr_p) / qr_p
+                qp_c = latest_int_cur["facts"].get("eps_basic") or (latest_int_cur["facts"].get("profit_after_tax") / shares if (latest_int_cur["facts"].get("profit_after_tax") is not None and shares) else None)
+                qp_p = latest_int_pri["facts"].get("eps_basic") or (latest_int_pri["facts"].get("profit_after_tax") / shares if (latest_int_pri["facts"].get("profit_after_tax") is not None and shares) else None)
+                ann_pat = facts.get("profit_after_tax")
+                prev_ann_pat = prev_facts.get("profit_after_tax") if prev_facts else None
+                qtr_pat_g = ((qp_c - qp_p) / abs(qp_p)) if (qp_c is not None and qp_p and abs(qp_p) > 0) else None
+                ann_pat_g = ((ann_pat - prev_ann_pat) / abs(prev_ann_pat)) if (ann_pat is not None and prev_ann_pat and abs(prev_ann_pat) > 0) else None
+                if qtr_pat_g is not None and ann_pat_g is not None:
+                    qtr_eps_acc = qtr_pat_g - ann_pat_g
+                elif qtr_pat_g is not None:
+                    qtr_eps_acc = qtr_pat_g
+                qe_c = _derive_ebit_facts(latest_int_cur["facts"])
+                qe_p = _derive_ebit_facts(latest_int_pri["facts"])
+                if qe_c is not None and qr_c and qr_c > 0 and qe_p is not None and qr_p and qr_p > 0:
+                    seq_ebit_exp = (qe_c / qr_c) - (qe_p / qr_p)
+            elif prev_facts:
+                eb_c, eb_p = _derive_ebit_facts(facts), _derive_ebit_facts(prev_facts)
+                if eb_c is not None and ann_rev and ann_rev > 0 and eb_p is not None and prev_rev and prev_rev > 0:
+                    seq_ebit_exp = (eb_c / ann_rev) - (eb_p / prev_rev)
+
+            # Phase 7: 8-Year Cycle Positioning (expanding trailing window strictly <= sig_date — zero future leakage)
+            trail_ann = eligible_ann[-8:]
+            hist_roes: List[float] = []
+            hist_ems: List[float] = []
+            for hs in trail_ann:
+                hf = hs["facts"]
+                h_pat = hf.get("profit_attributable_owners") or hf.get("profit_after_tax")
+                h_te = hf.get("total_equity")
+                h_rev = hf.get("turnover_net") or hf.get("total_bank_income")
+                h_ebit = _derive_ebit_facts(hf)
+                if h_pat is not None and h_te and h_te > 0:
+                    hist_roes.append(h_pat / h_te)
+                if h_ebit is not None and h_rev and h_rev > 0:
+                    hist_ems.append(h_ebit / h_rev)
+            roe_vs_med = (roe - statistics.median(hist_roes)) if (roe is not None and len(hist_roes) >= 2) else None
+            em_vs_med = (cur_ebit_m - statistics.median(hist_ems)) if (cur_ebit_m is not None and len(hist_ems) >= 2) else None
+
+            # Phase 7: Circular-Debt & Cash Conversion Features
+            td = abs(latest_bs["trade_debts"]) if latest_bs.get("trade_debts") is not None else None
+            dso_days = ((td / rev) * 365.0) if (td is not None and rev and rev > 0 and sec.code != "COMMERCIAL_BANKS") else None
+            fcf_pat = ((cfo - capex) / pat) if (cfo is not None and capex is not None and pat and pat > 0 and sec.code != "COMMERCIAL_BANKS") else None
 
             rows.append({
                 "signal_date": sig_date,
                 "ticker": comp.ticker,
                 "sector": sec.code,
-                "filing_date": latest_s["filing_date"],
+                "filing_date": avail_dt,
                 "fwd_return_raw": fwd_ret,
                 "earnings_yield": ey,
                 "book_to_price": bp,
@@ -214,14 +380,38 @@ def build_point_in_time_panel(db) -> pd.DataFrame:
                 "momentum_6m": mom_6m,
                 "momentum_12m": mom_12m,
                 "volatility_6m": vol_6m,
+                "qtr_revenue_growth_yoy": qtr_rev_g,
+                "qtr_eps_acceleration": qtr_eps_acc,
+                "seq_ebit_margin_expansion": seq_ebit_exp,
+                "roe_vs_cycle_median": roe_vs_med,
+                "ebit_margin_vs_cycle_median": em_vs_med,
+                "dso_days": dso_days,
+                "fcf_to_pat_conversion": fcf_pat,
             })
 
     df = pd.DataFrame(rows)
     if df.empty:
         return df
 
-    # Cross-sectional excess return target & cross-sectional feature winsorization per signal_date
+    # Cross-sectional excess return target, economic sanity bounds, & cross-sectional winsorization
     df["fwd_excess_return"] = df["fwd_return_raw"] - df.groupby("signal_date")["fwd_return_raw"].transform("median")
+    raw_bounds = {
+        "dso_days": (0.0, 730.0),
+        "fcf_to_pat_conversion": (-5.0, 5.0),
+        "cfo_to_net_income": (-5.0, 5.0),
+        "debt_to_equity": (-5.0, 5.0),
+        "qtr_revenue_growth_yoy": (-1.0, 3.0),
+        "qtr_eps_acceleration": (-1.0, 3.0),
+        "revenue_growth_yoy": (-1.0, 3.0),
+        "roe": (-1.0, 1.0),
+        "roe_vs_cycle_median": (-1.0, 1.0),
+        "net_margin": (-1.0, 1.0),
+        "ebit_margin_vs_cycle_median": (-1.0, 1.0),
+        "seq_ebit_margin_expansion": (-1.0, 1.0),
+    }
+    for col, (lo_b, hi_b) in raw_bounds.items():
+        if col in df.columns:
+            df[col] = df[col].clip(lower=lo_b, upper=hi_b)
     for col in FEATURE_COLUMNS:
         df[col] = df.groupby("signal_date")[col].transform(_winsorize_cs)
     return df.sort_values(["signal_date", "ticker"]).reset_index(drop=True)
@@ -242,6 +432,32 @@ def purged_walk_forward_splits(
         if len(train_ds) >= min_train_periods:
             folds.append((train_ds, [test_d]))
     return folds
+
+
+def _evaluate_hit_rate_and_decile_spread(df_oos: pd.DataFrame, score_col: str) -> Tuple[Optional[float], Optional[float]]:
+    """Compute OOS directional hit rate (above/below median excess return) & top-minus-bottom decile spread."""
+    if df_oos.empty:
+        return None, None
+    hits: List[float] = []
+    spreads: List[float] = []
+    for _, grp in df_oos.groupby("signal_date"):
+        valid = grp.dropna(subset=[score_col, "fwd_excess_return", "fwd_return_raw"])
+        if len(valid) < 6:
+            continue
+        med_p = valid[score_col].median()
+        pred_hi = valid[score_col] >= med_p
+        act_hi = valid["fwd_excess_return"] >= 0.0
+        hits.extend((pred_hi == act_hi).astype(float).tolist())
+
+        k = max(2, len(valid) // 10)
+        ordered = valid.sort_values(score_col, ascending=False)
+        top_ret = float(ordered.head(k)["fwd_return_raw"].mean())
+        bot_ret = float(ordered.tail(k)["fwd_return_raw"].mean())
+        spreads.append(top_ret - bot_ret)
+
+    hit_rate = round(float(np.mean(hits)), 4) if hits else None
+    top_dec_spread = round(float(np.mean(spreads)), 4) if spreads else None
+    return hit_rate, top_dec_spread
 
 
 def _evaluate_long_top_tercile(df_oos: pd.DataFrame, score_col: str) -> Optional[float]:
@@ -270,6 +486,18 @@ def _evaluate_long_top_tercile(df_oos: pd.DataFrame, score_col: str) -> Optional
 
 def run_ml_research_pipeline() -> Dict[str, Any]:
     ML_RESULTS_PATH.parent.mkdir(parents=True, exist_ok=True)
+    # Record Phase 5/6 baseline benchmark for explicit Before-vs-After reporting
+    before_baseline = {
+        "n_samples": 455,
+        "n_folds": 12,
+        "feature_count": 10,
+        "models": {
+            "RidgeRegressor": {"mean_spearman_ic": -0.0405, "ic_ir": -0.1997, "oos_rmse": 0.2976, "oos_sharpe_net": 1.2222},
+            "ElasticNet": {"mean_spearman_ic": -0.0098, "ic_ir": -0.0465, "oos_rmse": 0.2752, "oos_sharpe_net": 1.2412},
+            "RandomForest": {"mean_spearman_ic": -0.0696, "ic_ir": -0.4229, "oos_rmse": 0.2579, "oos_sharpe_net": 0.9794},
+            "XGBRegressor": {"mean_spearman_ic": -0.0173, "ic_ir": -0.0996, "oos_rmse": 0.2686, "oos_sharpe_net": 1.0165},
+        },
+    }
     db = SessionLocal()
     try:
         panel = build_point_in_time_panel(db)
@@ -319,21 +547,21 @@ def run_ml_research_pipeline() -> Dict[str, Any]:
 
         model_specs = {
             "RidgeRegressor": lambda: Pipeline([
-                ("imputer", SimpleImputer(strategy="median")),
+                ("imputer", SimpleImputer(strategy="median", keep_empty_features=True)),
                 ("scaler", StandardScaler()),
                 ("model", Ridge(alpha=10.0)),
             ]),
             "ElasticNet": lambda: Pipeline([
-                ("imputer", SimpleImputer(strategy="median")),
+                ("imputer", SimpleImputer(strategy="median", keep_empty_features=True)),
                 ("scaler", StandardScaler()),
                 ("model", ElasticNet(alpha=0.02, l1_ratio=0.5, max_iter=5000, random_state=42)),
             ]),
             "RandomForest": lambda: Pipeline([
-                ("imputer", SimpleImputer(strategy="median")),
+                ("imputer", SimpleImputer(strategy="median", keep_empty_features=True)),
                 ("model", RandomForestRegressor(n_estimators=120, max_depth=3, min_samples_leaf=8, random_state=42)),
             ]),
             "XGBRegressor": lambda: Pipeline([
-                ("imputer", SimpleImputer(strategy="median")),
+                ("imputer", SimpleImputer(strategy="median", keep_empty_features=True)),
                 ("model", XGBRegressor(n_estimators=80, max_depth=2, learning_rate=0.05, subsample=0.8, colsample_bytree=0.8, reg_lambda=5.0, random_state=42, verbosity=0)),
             ]),
         }
@@ -355,8 +583,15 @@ def run_ml_research_pipeline() -> Dict[str, Any]:
                 if len(tr) < 25 or len(te) < 5:
                     continue
 
-                X_tr, y_tr = tr[FEATURE_COLUMNS], tr["fwd_excess_return"].values
-                X_te, y_te = te[FEATURE_COLUMNS], te["fwd_excess_return"].values
+                X_tr = tr[FEATURE_COLUMNS].copy()
+                y_tr = tr["fwd_excess_return"].values
+                X_te = te[FEATURE_COLUMNS].copy()
+                y_te = te["fwd_excess_return"].values
+                for col in FEATURE_COLUMNS:
+                    non_na = X_tr[col].dropna()
+                    if len(non_na) < 10 or float(non_na.std(ddof=0) or 0.0) < 1e-6:
+                        X_tr[col] = 0.0
+                        X_te[col] = 0.0
 
                 pipe = m_factory()
                 pipe.fit(X_tr, y_tr)
@@ -392,15 +627,31 @@ def run_ml_research_pipeline() -> Dict[str, Any]:
 
             oos_all = pd.concat(oos_preds_frames, ignore_index=True)
             sharpe_net = _evaluate_long_top_tercile(oos_all, "pred_score")
+            hit_rate, top_decile_spread = _evaluate_hit_rate_and_decile_spread(oos_all, "pred_score")
 
-            # Permutation feature importance on last fold (fallback to tree/coef importance)
+            # Permutation feature importance on last fold + exact TreeSHAP attributions for XGBRegressor
             feat_imp: Dict[str, float] = {}
+            shap_imp: Dict[str, float] = {}
             if last_fitted_pipe is not None and last_X_test is not None and len(last_X_test) >= 5:
                 try:
                     pi = permutation_importance(last_fitted_pipe, last_X_test, last_y_test, n_repeats=10, random_state=42)
                     feat_imp = {col: round(float(val), 5) for col, val in zip(FEATURE_COLUMNS, pi.importances_mean)}
                 except Exception:
                     feat_imp = {}
+                if m_name == "XGBRegressor":
+                    try:
+                        imp_step = last_fitted_pipe.named_steps["imputer"]
+                        mdl_step = last_fitted_pipe.named_steps["model"]
+                        X_imp = imp_step.transform(last_X_test)
+                        contribs = mdl_step.get_booster().predict(xgb.DMatrix(X_imp), pred_contribs=True)
+                        mean_abs_shap = np.abs(contribs[:, :-1]).mean(axis=0)
+                        shap_pairs = sorted(
+                            ((col, round(float(val), 5)) for col, val in zip(FEATURE_COLUMNS, mean_abs_shap)),
+                            key=lambda kv: -kv[1],
+                        )
+                        shap_imp = dict(shap_pairs)
+                    except Exception:
+                        shap_imp = {}
 
             # Strict empirical bar: must have >=80 samples, positive IC & IC_IR >= 0.30, AND beat ALL 3 baselines net of 35 bps costs
             beats = bool(
@@ -417,7 +668,7 @@ def run_ml_research_pipeline() -> Dict[str, Any]:
                 + (
                     "Model outperformed all three baselines on net OOS Sharpe with positive IC IR."
                     if beats
-                    else f"NULL RESULT ENFORCED: Mean IC={mean_ic:.3f}, IC_IR={ic_ir:.2f}, Net OOS Sharpe={sharpe_net} vs Best Baseline Sharpe={best_baseline_sharpe}. Given limited {len(panel)}-row historical depth across 30 equities, ML does NOT add reliable excess return over transparent fundamental/factor baselines."
+                    else f"NULL RESULT ENFORCED: Mean IC={mean_ic:.3f}, IC_IR={ic_ir:.2f}, HitRate={hit_rate}, Net OOS Sharpe={sharpe_net} vs Best Baseline Sharpe={best_baseline_sharpe}. Given limited {len(panel)}-row historical depth across 30 equities, ML does NOT add reliable excess return over transparent fundamental/factor baselines."
                 )
             )
 
@@ -450,7 +701,7 @@ def run_ml_research_pipeline() -> Dict[str, Any]:
                     null_result=null_res,
                     fold_metrics_json=json.dumps(fold_metrics),
                     baselines_json=json.dumps(baselines),
-                    feature_importance_json=json.dumps(feat_imp),
+                    feature_importance_json=json.dumps(shap_imp or feat_imp),
                     predictions_json=json.dumps(latest_preds),
                     limitations_summary=lim_note,
                 )
@@ -463,11 +714,14 @@ def run_ml_research_pipeline() -> Dict[str, Any]:
                 "n_folds": len(fold_metrics),
                 "mean_spearman_ic": mean_ic,
                 "ic_ir": ic_ir,
+                "hit_rate": hit_rate,
+                "top_decile_spread": top_decile_spread,
                 "oos_rmse": mean_rmse,
                 "oos_sharpe_net": sharpe_net,
                 "beats_baseline": beats,
                 "null_result": null_res,
                 "feature_importance": feat_imp,
+                "shap_importance": shap_imp or None,
                 "fold_metrics": fold_metrics,
                 "limitations_summary": lim_note,
             })
@@ -476,10 +730,31 @@ def run_ml_research_pipeline() -> Dict[str, Any]:
         payload = {
             "generated_at_utc": dt.datetime.now(dt.timezone.utc).isoformat(),
             "status": "COMPLETED",
+            "feature_count": len(FEATURE_COLUMNS),
+            "feature_columns": FEATURE_COLUMNS,
             "n_samples": int(len(panel)),
             "unique_signal_dates": int(panel["signal_date"].nunique()),
             "baselines": baselines,
             "any_model_beats_baseline": any(m["beats_baseline"] for m in model_reports),
+            "before_vs_after": {
+                "before_5y_annual": before_baseline,
+                "after_8y_plus_quarterly": {
+                    "n_samples": int(len(panel)),
+                    "n_folds": model_reports[0]["n_folds"] if model_reports else 0,
+                    "feature_count": len(FEATURE_COLUMNS),
+                    "models": {
+                        m["model_name"]: {
+                            "mean_spearman_ic": m["mean_spearman_ic"],
+                            "ic_ir": m["ic_ir"],
+                            "hit_rate": m["hit_rate"],
+                            "top_decile_spread": m["top_decile_spread"],
+                            "oos_rmse": m["oos_rmse"],
+                            "oos_sharpe_net": m["oos_sharpe_net"],
+                        }
+                        for m in model_reports
+                    },
+                },
+            },
             "models": model_reports,
         }
         ML_RESULTS_PATH.write_text(json.dumps(payload, indent=2), encoding="utf-8")

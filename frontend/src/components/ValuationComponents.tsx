@@ -91,7 +91,11 @@ export function ValuationHeaderCard({ data }: ValuationHeaderCardProps) {
           </div>
           <p className="text-xs text-slate-400 mt-1 font-mono">
             Sector: {data.sector_name || data.sector_code || 'N/A'}
-            {data.fiscal_year_used ? ` | FY${data.fiscal_year_used} (${data.basis || 'VERIFIED'})` : ''}
+            {data.base_period
+              ? ` | Base: ${data.base_period} (${data.basis || 'VERIFIED'})`
+              : data.fiscal_year_used
+                ? ` | FY${data.fiscal_year_used} (${data.basis || 'VERIFIED'})`
+                : ''}
             {!isBlocked && (
               <>
                 {' '}

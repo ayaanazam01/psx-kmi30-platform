@@ -50,6 +50,15 @@ export default function AppLayout({ children, selectedTicker, onSelectTicker }: 
     queryFn: endpoints.universe,
   });
 
+  const { data: mlData } = useQuery({
+    queryKey: ['mlExperiments'],
+    queryFn: endpoints.mlExperiments,
+    staleTime: 300000,
+    retry: 1,
+  });
+
+  const mlVerified = Boolean(mlData?.any_model_beats_baseline);
+
   const tickers: string[] =
     universeData?.constituents?.map((c: { ticker: string }) => c.ticker) ?? KMI30_DEFAULT_TICKERS;
 
@@ -204,10 +213,18 @@ export default function AppLayout({ children, selectedTicker, onSelectTicker }: 
               {selectedTicker}
             </span>
             <span
-              title="Walk-forward CV uses a 45-day embargo, but historical constituent point-in-time survivorship integrity is NOT_VERIFIED."
-              className="hidden sm:inline-block text-[11px] font-mono px-2 py-1 rounded bg-amber-500/10 text-amber-300 border border-amber-500/30"
+              title={
+                mlVerified
+                  ? 'Purged walk-forward CV (45-day embargo, 35bps tx cost) verified positive OOS IC, IC-IR >= 0.30, and Net Sharpe above baselines.'
+                  : 'Purged walk-forward CV (45-day embargo, 35bps tx cost) empirical honesty gate: complex ML models did not meet all baseline/IC-IR verification thresholds.'
+              }
+              className={`hidden sm:inline-block text-[11px] font-mono px-2 py-1 rounded border ${
+                mlVerified
+                  ? 'bg-emerald-500/10 text-emerald-300 border-emerald-500/30'
+                  : 'bg-amber-500/10 text-amber-300 border-amber-500/30'
+              }`}
             >
-              ML Integrity: NOT VERIFIED
+              ML Integrity: {mlVerified ? 'VERIFIED' : 'NOT VERIFIED'}
             </span>
           </div>
         </header>

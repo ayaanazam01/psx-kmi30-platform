@@ -182,6 +182,7 @@ def get_financial_statements(
     ticker: str,
     basis: Optional[str] = Query(None, description="CONSOLIDATED or UNCONSOLIDATED"),
     statement_type: Optional[str] = Query(None, description="BS, PL, or CF"),
+    period_type: Optional[str] = Query(None, description="ANNUAL/FY, Q1, H1, 9M, or ALL"),
     db: Session = Depends(get_db),
 ) -> Dict[str, Any]:
     t = ticker.upper().strip()
@@ -189,12 +190,14 @@ def get_financial_statements(
     if not comp:
         raise HTTPException(status_code=404, detail=f"Company '{t}' not found")
 
-    all_stmts = (
-        db.query(FinancialStatement)
-        .filter(FinancialStatement.company_id == comp.id)
-        .order_by(FinancialStatement.fiscal_year.asc())
-        .all()
-    )
+    q_st = db.query(FinancialStatement).filter(FinancialStatement.company_id == comp.id)
+    ptype_u = (period_type or "").upper().strip()
+    if not ptype_u or ptype_u in ("FY", "ANNUAL"):
+        q_st = q_st.filter(FinancialStatement.period_type.in_(("FY", "ANNUAL")))
+    elif ptype_u != "ALL":
+        q_st = q_st.filter(FinancialStatement.period_type == ptype_u)
+
+    all_stmts = q_st.order_by(FinancialStatement.fiscal_year.asc()).all()
     available_bases = sorted({s.basis for s in all_stmts})
     if not available_bases:
         return {
@@ -579,6 +582,8 @@ def get_company_valuation(ticker: str, db: Session = Depends(get_db)) -> Valuati
         fiscal_year_used=contract["fiscal_year_used"],
         latest_filing_fiscal_year=contract["latest_filing_fiscal_year"],
         basis=contract["basis"],
+        base_period=contract["base_period"],
+        has_ttm=contract["has_ttm"],
         current_price=contract["current_price"],
         unadjusted_fair_value=contract["unadjusted_fair_value"],
         circular_debt_haircut_per_share=contract["circular_debt_haircut_per_share"],

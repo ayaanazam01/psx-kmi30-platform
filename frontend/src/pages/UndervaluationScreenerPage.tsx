@@ -11,9 +11,20 @@ import {
   fmtPct,
   fmtUpsidePct,
   sortNullLast,
+  type ScreenerRow,
 } from '../api/client';
 import { QualityStatusBadge } from '../components/ValuationComponents';
-import type { ScreenerRow } from '../api/client';
+
+const PILLAR_LABELS: Record<string, string> = {
+  cash_flow_score: 'Cash Flow',
+  growth_score: 'Growth',
+  value_score: 'Value',
+  quality_score: 'Quality',
+  momentum_score: 'Momentum',
+  balance_sheet_score: 'Balance Sheet',
+  dividend_score: 'Dividend',
+  low_volatility_score: 'Low Vol',
+};
 
 type SortKey =
   | 'composite_score'
@@ -75,6 +86,21 @@ export default function UndervaluationScreenerPage({ onSelectTicker }: { onSelec
           Export Markdown Report
         </a>
       </div>
+
+      {/* Active 8-Pillar Weights Bar */}
+      {data?.weights && (
+        <div className="bg-[#111827] border border-slate-800 rounded-xl px-4 py-2.5 flex flex-wrap items-center gap-2 text-[11px]">
+          <span className="text-slate-400 font-semibold mr-1">8-Pillar Weights:</span>
+          {Object.entries(data.weights as Record<string, number>).map(([k, w]) => (
+            <span
+              key={k}
+              className="px-2 py-0.5 rounded bg-slate-900 border border-slate-700/80 text-slate-200 font-mono"
+            >
+              {PILLAR_LABELS[k] ?? k}: <span className="text-emerald-300 font-semibold">{Math.round(w * 100)}%</span>
+            </span>
+          ))}
+        </div>
+      )}
 
       {/* Filter Bar */}
       <div className="bg-[#111827] border border-slate-800 rounded-xl p-4 flex flex-wrap items-center gap-3 text-xs">

@@ -934,7 +934,7 @@ from backend.app.models.market_data import CorporateAction
 from backend.app.models.shariah import ShariahScreening
 
 logger = logging.getLogger(__name__)
-PROCESSED_DIR = Path("C:/FYP2/data/processed")
+PROCESSED_DIR = Path(__file__).resolve().parents[4] / "data/processed"
 
 
 def _build_facts_by_year_and_basis(
@@ -942,30 +942,53 @@ def _build_facts_by_year_and_basis(
 ) -> Dict[str, Dict[int, Dict[str, Any]]]:
     """
     Returns {basis: {fiscal_year: {"facts": {concept: norm_val}, "sources": [filenames], "period_end": date}}}
+    strictly over annual periods (FY / ANNUAL), prioritizing VERIFIED > REVIEW_REQUIRED and filtering scale anomalies.
     """
+    comp = db.query(Company).filter(Company.id == company_id).first()
+    mcap = comp.market_cap_pkr if comp else None
     stmts = (
         db.query(FinancialStatement)
-        .filter(FinancialStatement.company_id == company_id)
+        .filter(
+            FinancialStatement.company_id == company_id,
+            FinancialStatement.period_type.in_(("FY", "ANNUAL")),
+        )
         .order_by(FinancialStatement.fiscal_year.asc())
         .all()
     )
+    status_rank = {"VERIFIED": 3, "REVIEW_REQUIRED": 2, "REJECTED": 1}
+    stmts.sort(
+        key=lambda s: (
+            s.fiscal_year,
+            -status_rank.get((s.validation_status or "").upper(), 0),
+        )
+    )
     by_basis: Dict[str, Dict[int, Dict[str, Any]]] = defaultdict(
-        lambda: defaultdict(lambda: {"facts": {}, "sources": set(), "period_end": None})
+        lambda: defaultdict(lambda: {"facts": {}, "sources": set(), "period_end": None, "best_rank": {}})
     )
     for st in stmts:
-        bucket = by_basis[st.basis][st.fiscal_year]
-        bucket["sources"].add(st.source_file_name)
-        if bucket["period_end"] is None or st.period_end_date > bucket["period_end"]:
-            bucket["period_end"] = st.period_end_date
+        st_rank = status_rank.get((st.validation_status or "").upper(), 0)
         items = (
             db.query(FinancialLineItem)
             .filter(FinancialLineItem.statement_id == st.id)
             .all()
         )
+        if not _passes_scale_sanity(st, items, mcap):
+            continue
+        bucket = by_basis[st.basis][st.fiscal_year]
+        bucket["sources"].add(st.source_file_name)
+        if bucket["period_end"] is None or st.period_end_date > bucket["period_end"]:
+            bucket["period_end"] = st.period_end_date
         for li in items:
-            # Prefer non-comparative if already set, else populate
-            if li.concept_code not in bucket["facts"] or not li.is_comparative:
-                bucket["facts"][li.concept_code] = li.normalized_value_pkr
+            code = li.concept_code
+            val = float(li.normalized_value_pkr)
+            if code == "turnover_net" and val <= 0:
+                continue
+            if code == "depreciation_amortisation" and 0 < abs(val) < 500_000 and (st.reporting_scale or 1000.0) >= 1000.0:
+                continue
+            prev_rk = bucket["best_rank"].get(code, 0)
+            if code not in bucket["facts"] or st_rank > prev_rk or (st_rank == prev_rk and not li.is_comparative):
+                bucket["facts"][code] = val
+                bucket["best_rank"][code] = st_rank
 
     for basis_map in by_basis.values():
         for bucket in basis_map.values():
@@ -1214,12 +1237,310 @@ def run_fundamentals_persistence(tickers: Optional[List[str]] = None) -> Dict[st
             "shariah_screenings_persisted": shariah_count,
             "companies": summary_companies,
         }
-        (PROCESSED_DIR / "fundamentals_summary.json").write_text(
-            json.dumps(out, indent=2), encoding="utf-8"
-        )
         return out
     finally:
         db.close()
+
+
+# ===========================================================================
+# TRAILING TWELVE MONTHS (TTM) ENGINE (Phase 7)
+# ===========================================================================
+
+ANNUAL_PERIOD_TYPES = ("FY", "ANNUAL")
+_TTM_FLOW_CONCEPTS = (
+    "turnover_net",
+    "turnover_gross",
+    "total_bank_income",
+    "cost_of_sales",
+    "gross_profit",
+    "operating_profit_ebit",
+    "finance_cost",
+    "profit_before_levy_and_tax",
+    "levy_final_tax",
+    "profit_before_tax",
+    "income_tax",
+    "taxation",
+    "profit_after_tax",
+    "profit_attributable_owners",
+    "eps_basic",
+    "depreciation_amortisation",
+    "cash_generated_from_operations",
+    "finance_cost_paid",
+    "taxes_paid",
+    "net_cash_cfo",
+    "capex",
+    "dividends_paid",
+)
+
+
+def compute_ttm_flow_and_ratios(
+    fy_facts: Dict[str, float],
+    ytd_cur_facts: Dict[str, float],
+    ytd_pri_facts: Dict[str, float],
+    latest_bs_facts: Dict[str, float],
+    prev_bs_facts: Optional[Dict[str, float]] = None,
+    shares_outstanding: Optional[float] = None,
+    market_price_pkr: Optional[float] = None,
+    sector_code: str = "",
+    base_period_label: str = "TTM",
+) -> Dict[str, Any]:
+    """
+    Deterministic Trailing Twelve Months (TTM) calculator:
+      Flow_TTM = Flow_FY(t) + Flow_YTD(t+1) - Flow_YTD(t)
+    Balance sheet stocks come strictly from the latest verified point-in-time snapshot.
+    """
+    is_bank = sector_code in BANK_SECTORS
+    ttm_facts: Dict[str, float] = dict(latest_bs_facts or {})
+
+    for concept in _TTM_FLOW_CONCEPTS:
+        v_fy = fy_facts.get(concept)
+        v_cur = ytd_cur_facts.get(concept)
+        v_pri = ytd_pri_facts.get(concept)
+        if v_fy is not None and v_cur is not None and v_pri is not None:
+            if concept in ("capex", "depreciation_amortisation"):
+                ttm_facts[concept] = abs(float(v_fy)) + abs(float(v_cur)) - abs(float(v_pri))
+            else:
+                ttm_facts[concept] = float(v_fy) + float(v_cur) - float(v_pri)
+
+    rev = _get(ttm_facts, "turnover_net", "total_bank_income", "turnover_gross")
+    ebit = _derive_ebit(ttm_facts)
+    depr = abs(ttm_facts["depreciation_amortisation"]) if "depreciation_amortisation" in ttm_facts else None
+    ebitda = (ebit + depr) if (not is_bank and ebit is not None and depr is not None) else None
+    pat = _get(ttm_facts, "profit_attributable_owners", "profit_after_tax")
+    eps = _get(ttm_facts, "eps_basic")
+    if eps is None and pat is not None and shares_outstanding and shares_outstanding > 0:
+        eps = pat / shares_outstanding
+
+    cfo = _get(ttm_facts, "net_cash_cfo")
+    capex = abs(ttm_facts["capex"]) if "capex" in ttm_facts else None
+    fcf = (cfo - capex) if (not is_bank and cfo is not None and capex is not None) else None
+
+    bs = latest_bs_facts or {}
+    ta = _get(bs, "total_assets")
+    te = _get(bs, "equity_attributable_owners", "total_equity")
+    if te is None and ta is not None and bs.get("total_liabilities") is not None:
+        te = ta - float(bs["total_liabilities"])
+    te_prev = _get(prev_bs_facts or {}, "equity_attributable_owners", "total_equity")
+    avg_te = ((te + te_prev) / 2.0) if (te is not None and te_prev is not None) else te
+
+    cash = abs(bs.get("cash_and_equivalents", 0.0)) + abs(bs.get("short_term_investments", 0.0))
+    total_debt = _derive_total_debt(bs) or 0.0
+    net_debt = (total_debt - cash) if bs else None
+    trade_debts = abs(bs["trade_debts"]) if bs.get("trade_debts") is not None else None
+
+    mcap = (market_price_pkr * shares_outstanding) if (market_price_pkr and shares_outstanding and shares_outstanding > 0) else None
+    pe = (market_price_pkr / eps) if (market_price_pkr and eps and eps > 0) else ((mcap / pat) if (mcap and pat and pat > 0) else None)
+    ev = (mcap + total_debt - cash) if (mcap is not None and bs) else None
+    ev_ebitda = (ev / ebitda) if (ev is not None and ebitda and ebitda > 0 and not is_bank) else None
+    roe = (pat / avg_te) if (pat is not None and avg_te and avg_te > 0) else None
+    dso_days = ((trade_debts / rev) * 365.0) if (trade_debts is not None and rev and rev > 0 and not is_bank) else None
+    fcf_to_pat = (fcf / pat) if (fcf is not None and pat and pat > 0 and not is_bank) else None
+
+    return {
+        "has_ttm": True,
+        "base_period": base_period_label,
+        "ttm_facts": ttm_facts,
+        "ttm_revenue_pkr": rev,
+        "ttm_ebit_pkr": ebit,
+        "ttm_ebitda_pkr": ebitda,
+        "ttm_pat_pkr": pat,
+        "ttm_eps": round(eps, 4) if eps is not None else None,
+        "ttm_cfo_pkr": cfo,
+        "ttm_capex_pkr": capex,
+        "ttm_fcf_pkr": fcf,
+        "ttm_pe": round(pe, 4) if pe is not None else None,
+        "ttm_ev_ebitda": round(ev_ebitda, 4) if ev_ebitda is not None else None,
+        "ttm_roe": round(roe, 6) if roe is not None else None,
+        "dso_days": round(dso_days, 2) if dso_days is not None else None,
+        "fcf_to_pat_conversion": round(fcf_to_pat, 4) if fcf_to_pat is not None else None,
+        "latest_equity_pkr": te,
+        "latest_total_assets_pkr": ta,
+        "latest_cash_pkr": cash,
+        "latest_debt_pkr": total_debt,
+        "latest_net_debt_pkr": net_debt,
+        "latest_trade_debts_pkr": trade_debts,
+    }
+
+
+def _is_verified_stmt(st: FinancialStatement) -> bool:
+    if (st.validation_status or "").upper() == "VERIFIED":
+        return True
+    return bool(
+        (st.manual_verification_status or "").upper() == "APPROVED"
+        and st.audit_notes
+        and st.audit_notes.strip()
+    )
+
+
+def _passes_scale_sanity(
+    st: FinancialStatement,
+    items: List[Any],
+    market_cap_pkr: Optional[float],
+) -> bool:
+    if not market_cap_pkr or market_cap_pkr <= 0:
+        return True
+    if st.statement_type == "CF":
+        anchor = max(
+            (abs(float(li.normalized_value_pkr)) for li in items if li.concept_code in ("net_cash_cfo", "cash_ending", "cash_beginning", "capex")),
+            default=0.0,
+        )
+        return not (anchor > 0 and anchor < 0.0005 * market_cap_pkr and (st.reporting_scale or 1000.0) <= 1.0)
+    anchor = max(
+        (abs(float(li.normalized_value_pkr)) for li in items if li.concept_code in ("total_assets", "turnover_net", "total_bank_income", "total_equity", "total_liabilities")),
+        default=0.0,
+    )
+    return not (anchor > 0 and (anchor < 0.002 * market_cap_pkr or anchor > 500.0 * market_cap_pkr))
+
+
+def compute_company_ttm_snapshot(
+    db: Session,
+    company: Any,
+    sector_code: str,
+    preferred_basis: Optional[str] = None,
+    market_price_pkr: Optional[float] = None,
+    as_of_date: Optional[Any] = None,
+) -> Dict[str, Any]:
+    """
+    Load strictly VERIFIED matching-scope statements for `company` and compute TTM metrics if
+    FY(t), YTD(t+1), and matching YTD(t) all exist with validation_status == 'VERIFIED'.
+    Falls back cleanly to latest verified annual period when TTM inputs are incomplete.
+    """
+    from backend.app.models.financial_statement import FinancialLineItem, FinancialStatement
+
+    price = market_price_pkr if market_price_pkr is not None else company.latest_price_pkr
+    shares = company.shares_outstanding
+    mcap = company.market_cap_pkr or ((price * shares) if (price and shares) else None)
+
+    q = db.query(FinancialStatement).filter(FinancialStatement.company_id == company.id)
+    all_stmts = [st for st in q.all() if _is_verified_stmt(st)]
+    if as_of_date is not None:
+        all_stmts = [st for st in all_stmts if (getattr(st, "publication_date", None) or st.filing_date) <= as_of_date]
+
+    if not all_stmts:
+        return {"has_ttm": False, "base_period": None, "basis": preferred_basis}
+
+    # Index verified statements by (basis, period_key, fiscal_year) -> combined facts & types
+    buckets: Dict[Tuple[str, str, int], Dict[str, Any]] = {}
+    for st in all_stmts:
+        items = db.query(FinancialLineItem).filter(FinancialLineItem.statement_id == st.id).all()
+        if not _passes_scale_sanity(st, items, mcap):
+            continue
+        p_norm = "ANNUAL" if st.period_type in ANNUAL_PERIOD_TYPES else st.period_type.upper()
+        b_key = (st.basis, p_norm, st.fiscal_year)
+        b = buckets.setdefault(
+            b_key,
+            {
+                "facts": {},
+                "stmt_types": set(),
+                "period_end": st.period_end_date,
+                "is_cumulative_ytd": bool(getattr(st, "is_cumulative_ytd", False)),
+                "pl_is_cum": False,
+                "cf_is_cum": False,
+                "cf_scale_ok": True,
+                "bs_pl_scale": None,
+            },
+        )
+        if st.statement_type in ("BS", "PL"):
+            b["bs_pl_scale"] = float(st.reporting_scale or 1000.0)
+        elif st.statement_type == "CF" and b["bs_pl_scale"] is not None:
+            if abs(float(st.reporting_scale or 1000.0) - b["bs_pl_scale"]) > 1e-3:
+                b["cf_scale_ok"] = False
+                continue
+        if st.period_end_date > b["period_end"]:
+            b["period_end"] = st.period_end_date
+        b["stmt_types"].add(st.statement_type)
+        if st.statement_type == "PL" and getattr(st, "is_cumulative_ytd", False):
+            b["pl_is_cum"] = True
+        if st.statement_type == "CF" and getattr(st, "is_cumulative_ytd", False):
+            b["cf_is_cum"] = True
+        for li in items:
+            if li.concept_code not in b["facts"] or not li.is_comparative:
+                b["facts"][li.concept_code] = float(li.normalized_value_pkr)
+
+    # Determine preferred basis from complete annual (BS + PL) if not provided
+    bases_order = [preferred_basis] if preferred_basis else ["CONSOLIDATED", "UNCONSOLIDATED"]
+    ann_candidates = [
+        (yr, bas, bkt)
+        for (bas, pk, yr), bkt in buckets.items()
+        if pk == "ANNUAL" and (preferred_basis is None or bas == preferred_basis) and {"BS", "PL"}.issubset(bkt["stmt_types"])
+    ]
+    if not ann_candidates:
+        return {"has_ttm": False, "base_period": None, "basis": preferred_basis}
+    ann_candidates.sort(key=lambda x: (x[0], 1 if x[1] == "CONSOLIDATED" else 0), reverse=True)
+    fy_yr, chosen_basis, fy_bkt = ann_candidates[0]
+
+    # Look for VERIFIED cumulative YTD interim in fy_yr + 1 with matching period_type & same basis in fy_yr
+    interim_priority = ("9M", "H1", "Q1")
+    matched_interim: Optional[Tuple[str, Dict[str, Any], Dict[str, Any]]] = None
+    for pk in interim_priority:
+        cur_bkt = buckets.get((chosen_basis, pk, fy_yr + 1))
+        pri_bkt = buckets.get((chosen_basis, pk, fy_yr))
+        if (
+            cur_bkt
+            and pri_bkt
+            and "PL" in cur_bkt["stmt_types"]
+            and "PL" in pri_bkt["stmt_types"]
+            and cur_bkt["pl_is_cum"]
+            and pri_bkt["pl_is_cum"]
+        ):
+            matched_interim = (pk, cur_bkt, pri_bkt)
+            break
+
+    # Latest verified Balance Sheet point-in-time snapshot (interim BS if newer than FY BS, else FY BS)
+    bs_bkts = [
+        (bkt["period_end"], pk, yr, bkt)
+        for (bas, pk, yr), bkt in buckets.items()
+        if bas == chosen_basis and "BS" in bkt["stmt_types"]
+    ]
+    bs_bkts.sort(key=lambda x: x[0], reverse=True)
+    latest_bs_ped, latest_bs_pk, latest_bs_yr, latest_bs_bkt = bs_bkts[0]
+    latest_bs_facts = latest_bs_bkt["facts"]
+    latest_bs_label = f"{latest_bs_pk} FY{latest_bs_yr}" if latest_bs_pk != "ANNUAL" else f"FY{latest_bs_yr}"
+
+    if not matched_interim:
+        fy_facts = fy_bkt["facts"]
+        rev = _get(fy_facts, "turnover_net", "total_bank_income", "turnover_gross")
+        td = abs(latest_bs_facts["trade_debts"]) if latest_bs_facts.get("trade_debts") is not None else None
+        dso = ((td / rev) * 365.0) if (td is not None and rev and rev > 0 and sector_code not in BANK_SECTORS) else None
+        return {
+            "has_ttm": False,
+            "base_period": f"FY{fy_yr}",
+            "basis": chosen_basis,
+            "fiscal_year_anchor": fy_yr,
+            "latest_bs_period": latest_bs_label,
+            "latest_bs_period_end": latest_bs_ped.isoformat(),
+            "latest_bs_facts": latest_bs_facts,
+            "latest_equity_pkr": _get(latest_bs_facts, "equity_attributable_owners", "total_equity"),
+            "latest_cash_pkr": abs(latest_bs_facts.get("cash_and_equivalents", 0.0)) + abs(latest_bs_facts.get("short_term_investments", 0.0)),
+            "latest_debt_pkr": _derive_total_debt(latest_bs_facts) or 0.0,
+            "latest_trade_debts_pkr": td,
+            "dso_days": round(dso, 2) if dso is not None else None,
+        }
+
+    pk, cur_bkt, pri_bkt = matched_interim
+    prev_fy_bkt = buckets.get((chosen_basis, "ANNUAL", fy_yr - 1), {})
+    out = compute_ttm_flow_and_ratios(
+        fy_facts=fy_bkt["facts"],
+        ytd_cur_facts=cur_bkt["facts"],
+        ytd_pri_facts=pri_bkt["facts"],
+        latest_bs_facts=latest_bs_facts,
+        prev_bs_facts=prev_fy_bkt.get("facts"),
+        shares_outstanding=shares,
+        market_price_pkr=price,
+        sector_code=sector_code,
+        base_period_label=f"TTM ({pk} FY{fy_yr + 1})",
+    )
+    out.update({
+        "basis": chosen_basis,
+        "fiscal_year_anchor": fy_yr,
+        "interim_period_type": pk,
+        "interim_fiscal_year": fy_yr + 1,
+        "interim_period_end": cur_bkt["period_end"].isoformat(),
+        "latest_bs_period": latest_bs_label,
+        "latest_bs_period_end": latest_bs_ped.isoformat(),
+        "latest_bs_facts": latest_bs_facts,
+    })
+    return out
 
 
 if __name__ == "__main__":

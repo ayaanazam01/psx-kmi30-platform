@@ -14,7 +14,9 @@ if _db_url.startswith("sqlite:///./"):
     _src_db = _ROOT_DIR / _rel_path
     if os.environ.get("VERCEL"):
         _tmp_db = Path("/tmp") / _src_db.name
-        if not _tmp_db.exists() and _src_db.exists():
+        if _src_db.exists() and (
+            not _tmp_db.exists() or _tmp_db.stat().st_size != _src_db.stat().st_size
+        ):
             shutil.copy2(_src_db, _tmp_db)
         _db_url = f"sqlite:///{_tmp_db.as_posix()}"
     else:
@@ -30,9 +32,15 @@ if _db_url.startswith("sqlite"):
     @event.listens_for(Engine, "connect")
     def set_sqlite_pragma(dbapi_connection, connection_record):
         cursor = dbapi_connection.cursor()
-        cursor.execute("PRAGMA journal_mode=WAL")
-        cursor.execute("PRAGMA foreign_keys=ON")
-        cursor.execute("PRAGMA synchronous=NORMAL")
+        try:
+            cursor.execute("PRAGMA journal_mode=WAL")
+        except Exception:
+            pass
+        try:
+            cursor.execute("PRAGMA foreign_keys=ON")
+            cursor.execute("PRAGMA synchronous=NORMAL")
+        except Exception:
+            pass
         cursor.close()
 
 SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
@@ -65,10 +73,30 @@ OFFICIAL_PSX_SECTORS = [
 ]
 
 
+def ensure_phase7_schema() -> None:
+    """Idempotently add Phase 7 quarterly/point-in-time columns and backfill publication_date."""
+    with engine.begin() as conn:
+        cols = {row[1] for row in conn.exec_driver_sql("PRAGMA table_info(financial_statements)").fetchall()}
+        if not cols:
+            return
+        if "is_cumulative_ytd" not in cols:
+            conn.exec_driver_sql(
+                "ALTER TABLE financial_statements ADD COLUMN is_cumulative_ytd INTEGER NOT NULL DEFAULT 0"
+            )
+        if "publication_date" not in cols:
+            conn.exec_driver_sql(
+                "ALTER TABLE financial_statements ADD COLUMN publication_date DATE"
+            )
+        conn.exec_driver_sql(
+            "UPDATE financial_statements SET publication_date = filing_date WHERE publication_date IS NULL"
+        )
+
+
 def init_db() -> None:
     """Create all tables and seed official PSX sectors."""
     from backend.app.models import Sector
     Base.metadata.create_all(bind=engine)
+    ensure_phase7_schema()
     db = SessionLocal()
     try:
         for sec_data in OFFICIAL_PSX_SECTORS:

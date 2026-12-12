@@ -79,6 +79,8 @@ export interface ValuationResponse {
   fiscal_year_used: number | null;
   latest_filing_fiscal_year: number | null;
   basis: string | null;
+  base_period?: string | null;
+  has_ttm?: boolean;
 
   current_price: number | null;
   unadjusted_fair_value: number | null;
@@ -144,7 +146,8 @@ export interface ScreenerRow {
 
 import axios from 'axios';
 
-const rawApiOrigin = (import.meta.env.VITE_API_BASE_URL as string | undefined)?.trim();
+const defaultApiOrigin = import.meta.env.PROD ? 'https://psx-kmi30-api.vercel.app' : '';
+const rawApiOrigin = (import.meta.env.VITE_API_BASE_URL as string | undefined)?.trim() || defaultApiOrigin;
 export const API_BASE_URL = `${rawApiOrigin ? rawApiOrigin.replace(/\/+$/, '') : ''}/api/v1`;
 
 export function apiUrl(path: string): string {
@@ -273,7 +276,7 @@ export const endpoints = {
   sectors: () => api.get('/sectors').then((r) => r.data),
   compare: (tickers: string[]) =>
     api.get('/compare', { params: { tickers: tickers.join(',') } }).then((r) => r.data),
-  screener: (params?: Record<string, string | number | boolean | undefined>): Promise<{ results: ScreenerRow[]; total_matched: number }> =>
+  screener: (params?: Record<string, string | number | boolean | undefined>): Promise<{ weights?: Record<string, number>; results: ScreenerRow[]; total_matched: number }> =>
     api.get('/screener', { params }).then((r) => r.data),
   marketMacro: () => api.get('/market/macro').then((r) => r.data),
   marketCompany: (ticker: string, limit = 504) =>

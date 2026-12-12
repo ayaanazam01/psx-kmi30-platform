@@ -1,5 +1,9 @@
 # Exclude large raw PDFs, legacy OCR, frontend, and local dev artifacts from Railway backend upload
 Reports/
+Reports_Quarterly/
+*.zip
+psx_kmi30_2018plus*/
+/manifest.csv
 ocr/
 frontend/
 logs/

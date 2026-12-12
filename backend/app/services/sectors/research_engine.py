@@ -26,7 +26,7 @@ from backend.app.models.valuation import ValuationRun
 from backend.app.schemas.valuation import extract_composite_contract
 
 logger = logging.getLogger(__name__)
-SECTOR_INTEL_PATH = Path("C:/FYP2/data/processed/sector_intelligence.json")
+SECTOR_INTEL_PATH = Path(__file__).resolve().parents[4] / "data/processed/sector_intelligence.json"
 
 SECTOR_DOMAIN_PROFILES: Dict[str, Dict[str, Any]] = {
     "E_AND_P": {

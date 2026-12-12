@@ -17,6 +17,14 @@ dependencies = [
     "pydantic>=2.0.0",
     "pydantic-settings>=2.0.0",
     "sqlalchemy>=2.0.0",
+    "python-dotenv>=1.0.0",
+    "python-multipart>=0.0.6",
+    "requests>=2.31.0",
+    "httpx>=0.24.0",
+]
+
+[project.optional-dependencies]
+pipeline = [
     "alembic>=1.11.0",
     "pandas>=2.0.0",
     "numpy>=1.24.0",
@@ -28,16 +36,18 @@ dependencies = [
     "scikit-learn>=1.3.0",
     "xgboost>=1.7.0",
     "yfinance>=0.2.30",
-    "requests>=2.31.0",
     "beautifulsoup4>=4.12.0",
     "lxml>=4.9.0",
-    "python-dotenv>=1.0.0",
     "pytest>=7.4.0",
-    "httpx>=0.24.0",
     "diskcache>=5.6.0",
-    "python-multipart>=0.0.6",
-    "pyyaml>=6.0"
+    "pyyaml>=6.0",
 ]
+
+[tool.setuptools.packages.find]
+include = ["backend*", "api*"]
+
+[tool.uv]
+package = false
 
 [tool.pytest.ini_options]
 testpaths = ["tests", "backend/tests"]

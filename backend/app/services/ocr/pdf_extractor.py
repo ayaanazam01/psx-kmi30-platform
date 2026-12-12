@@ -56,12 +56,14 @@ PL_EXACT_AND_PRIORITY: List[Tuple[str, str]] = [
     ("sales-net", "turnover_net"),
     ("sales – net", "turnover_net"),
     ("net turnover", "turnover_net"),
+    ("net revenue", "turnover_net"),
     ("turnover - net", "turnover_net"),
     ("turnover", "turnover_net"),
     ("revenue - net", "turnover_net"),
     ("revenue- net", "turnover_net"),
     ("revenue-net", "turnover_net"),
     ("revenue from contracts", "turnover_net"),
+    ("deferred revenue", "other_operating_income"),
     ("revenue", "turnover_net"),
     ("mark-up / return / interest earned", "turnover_net"),
     ("mark-up/return/interest earned", "turnover_net"),
@@ -105,6 +107,9 @@ PL_EXACT_AND_PRIORITY: List[Tuple[str, str]] = [
     ("share of loss of associates", "associate_income"),
     ("share of (loss) / profit of associates", "associate_income"),
     ("share of profit from associates", "associate_income"),
+    ("share of profit in associates", "associate_income"),
+    ("share of loss in associates", "associate_income"),
+    ("share of (loss) / profit in associates", "associate_income"),
     ("other operating income", "other_operating_income"),
     ("other income", "other_operating_income"),
     ("other operating expenses", "other_operating_expenses"),
@@ -122,6 +127,7 @@ PL_EXACT_AND_PRIORITY: List[Tuple[str, str]] = [
     ("profit/(loss) before levy and taxation", "profit_before_levy_and_tax"),
     ("profit / (loss) before levy and taxation", "profit_before_levy_and_tax"),
     ("profit before levy and income tax", "profit_before_levy_and_tax"),
+    ("profit before levies and income taxes", "profit_before_levy_and_tax"),
     ("profit before levies and income tax", "profit_before_levy_and_tax"),
     ("profit before income tax and levies", "profit_before_levy_and_tax"),
     ("profit before income taxes and final taxes", "profit_before_levy_and_tax"),
@@ -132,11 +138,16 @@ PL_EXACT_AND_PRIORITY: List[Tuple[str, str]] = [
     ("loss before levy and taxation", "profit_before_levy_and_tax"),
     ("loss before levy and income tax", "profit_before_levy_and_tax"),
     ("loss before levies and income tax", "profit_before_levy_and_tax"),
+    ("profit before taxation and levy", "profit_before_levy_and_tax"),
+    ("profit before tax and levy", "profit_before_levy_and_tax"),
+    ("loss before taxation and levy", "profit_before_levy_and_tax"),
     ("levy / final taxation", "levy_final_tax"),
     ("levy/final taxation", "levy_final_tax"),
     ("final and minimum taxes - levies", "levy_final_tax"),
     ("final and minimum taxes", "levy_final_tax"),
+    ("final and minimum tax", "levy_final_tax"),
     ("minimum tax differential", "levy_final_tax"),
+    ("provision for levies", "levy_final_tax"),
     ("levy - final tax", "levy_final_tax"),
     ("levy and final tax", "levy_final_tax"),
     ("final taxes", "levy_final_tax"),
@@ -148,6 +159,7 @@ PL_EXACT_AND_PRIORITY: List[Tuple[str, str]] = [
     ("profit/(loss) before income tax", "profit_before_tax"),
     ("profit / (loss) before income tax", "profit_before_tax"),
     ("profit before taxation", "profit_before_tax"),
+    ("profit before income taxes", "profit_before_tax"),
     ("profit before income tax", "profit_before_tax"),
     ("profit before tax", "profit_before_tax"),
     ("loss before taxation", "profit_before_tax"),
@@ -156,6 +168,7 @@ PL_EXACT_AND_PRIORITY: List[Tuple[str, str]] = [
     ("income before tax", "profit_before_tax"),
     # Income Tax (distinct from pre-tax / levy subtotals)
     ("provision for taxation", "income_tax"),
+    ("provision for income taxes", "income_tax"),
     ("taxation - income tax", "income_tax"),
     ("taxation - net", "income_tax"),
     ("income tax expense", "income_tax"),
@@ -165,6 +178,7 @@ PL_EXACT_AND_PRIORITY: List[Tuple[str, str]] = [
     ("profit/(loss) after taxation", "profit_after_tax"),
     ("profit / (loss) after taxation", "profit_after_tax"),
     ("profit after taxation", "profit_after_tax"),
+    ("profit after income taxes", "profit_after_tax"),
     ("profit after income tax", "profit_after_tax"),
     ("loss after income tax", "profit_after_tax"),
     ("profit / (loss) after income tax", "profit_after_tax"),
@@ -296,9 +310,15 @@ CF_EXACT_AND_PRIORITY: List[Tuple[str, str]] = [
     ("net cash used in operating activities", "net_cash_cfo"),
     ("net cash (used in) / generated from operating activities", "net_cash_cfo"),
     ("net cash generated from / (used in) operating activities", "net_cash_cfo"),
+    ("net cash generated from / (utilized in) operating activities", "net_cash_cfo"),
+    ("net cash (utilized in) / generated from operating activities", "net_cash_cfo"),
+    ("net cash flows (used in) / generated from operating activities", "net_cash_cfo"),
+    ("net cash flows generated from / (used in) operating activities", "net_cash_cfo"),
     ("net cash (outflow) / inflow from operating activities", "net_cash_cfo"),
     ("net cash inflow / (outflow) from operating activities", "net_cash_cfo"),
     ("net cash from / (used in) operating activities", "net_cash_cfo"),
+    ("cash generated from operating activities", "net_cash_cfo"),
+    ("cash flows from operating activities - net", "net_cash_cfo"),
     ("cash generated from operations", "cash_generated_from_operations"),
     ("cash (used in) / generated from operations", "cash_generated_from_operations"),
     ("cash (utilized in) / generated from operations", "cash_generated_from_operations"),
@@ -324,9 +344,28 @@ CF_EXACT_AND_PRIORITY: List[Tuple[str, str]] = [
     ("purchase of operating fixed assets", "capex"),
     ("acquisition of property, plant and equipment", "capex"),
     ("additions to fixed assets", "capex"),
+    ("depreciation, depletion and amortisation", "depreciation_amortisation"),
+    ("depreciation, depletion and amortization", "depreciation_amortisation"),
     ("depreciation and amortisation", "depreciation_amortisation"),
     ("depreciation and amortization", "depreciation_amortisation"),
+    ("depreciation on property, plant and equipment", "depreciation_amortisation"),
+    ("depreciation of property, plant and equipment", "depreciation_amortisation"),
+    ("depreciation on operating fixed assets", "depreciation_amortisation"),
+    ("depreciation on right-of-use assets", "depreciation_amortisation"),
+    ("depreciation on right of use assets", "depreciation_amortisation"),
+    ("depreciation of right-of-use assets", "depreciation_amortisation"),
+    ("amortisation of intangible assets", "depreciation_amortisation"),
+    ("amortization of intangible assets", "depreciation_amortisation"),
+    ("amortisation on intangible", "depreciation_amortisation"),
+    ("amortization on intangible", "depreciation_amortisation"),
+    ("amortisation of intangibles", "depreciation_amortisation"),
+    ("amortization of intangibles", "depreciation_amortisation"),
+    ("depletion of oil and gas", "depreciation_amortisation"),
+    ("amortisation of development and decommissioning", "depreciation_amortisation"),
+    ("amortization of development and decommissioning", "depreciation_amortisation"),
     ("depreciation", "depreciation_amortisation"),
+    ("amortisation", "depreciation_amortisation"),
+    ("amortization", "depreciation_amortisation"),
     ("net cash generated from financing activities", "net_cash_cff"),
     ("net cash from financing activities", "net_cash_cff"),
     ("net cash flow from financing activities", "net_cash_cff"),
@@ -392,6 +431,7 @@ class ExtractedStatement:
     fiscal_year: int
     period_end_date: str
     period_type: str = "FY"
+    is_cumulative_ytd: bool = False
     basis: str = "UNCONSOLIDATED"
     statement_type: str = "PL"
     currency: str = "PKR"
@@ -677,6 +717,7 @@ def _detect_structural_statement(
     rows: List[List[Tuple[float, float, float, float, str]]],
     full_text: str,
     inherited_basis: str = "UNCONSOLIDATED",
+    max_cols: int = 3,
 ) -> Tuple[Optional[str], str]:
     """Structural anchor detection for pages with graphic/vector-outlined banners (e.g. HCAR)."""
     fl = re.sub(r"\s+", " ", _nfkc(full_text)).lower()
@@ -688,9 +729,9 @@ def _detect_structural_statement(
         return None, inherited_basis
     if "other comprehensive income" in fl[:400] and "cost of sales" not in fl and "gross profit" not in fl:
         return None, inherited_basis
-    # Strict primary-statement column guard: 2 or 3 years only (rejects 6-year / 10-year highlight tables!)
-    ycols = _find_year_columns(rows)
-    if len(ycols) < 2 or len(ycols) > 3:
+    # Strict primary-statement column guard: 2..max_cols columns only (rejects 6-year / 10-year highlight tables)
+    ycols = _find_year_columns(rows, max_cols=max_cols)
+    if len(ycols) < 2 or len(ycols) > max_cols:
         return None, inherited_basis
 
     basis = inherited_basis
@@ -727,6 +768,26 @@ def _map_label(label: str, stmt_type: str, bs_section: Optional[str] = None, all
     else:
         table = CF_EXACT_AND_PRIORITY
 
+    if stmt_type == "CF":
+        norm_cf = re.sub(r"\s*/\s*", " / ", norm)
+        norm_cf = (
+            norm_cf.replace("utilised", "used")
+            .replace("utilized", "used")
+            .replace("nvesting", "investing")
+            .replace("cashflows", "cash flows")
+        )
+        if "continued operations" not in norm_cf and "discontinued operations" not in norm_cf:
+            if re.search(r"\bnet\s+cash\b.*\boperating\s+activit", norm_cf) or re.match(
+                r"^cash\s+(?:generated\s+from|used\s+in|inflows?\s+from|outflows?\s+from|flows?\s+from)\s+operating\s+activit",
+                norm_cf,
+            ):
+                return "net_cash_cfo"
+            if re.search(r"\bnet\s+cash\b.*\binvesting\s+activit", norm_cf):
+                return "net_cash_cfi"
+            if re.search(r"\bnet\s+cash\b.*\bfinancing\s+activit", norm_cf):
+                return "net_cash_cff"
+        norm = norm_cf
+
     def _allowed(code: Optional[str]) -> bool:
         if code is None:
             return True
@@ -734,6 +795,20 @@ def _map_label(label: str, stmt_type: str, bs_section: Optional[str] = None, all
             return True  # caller decides whether to ignore _header
         if block_tax_codes and code in ("income_tax", "taxation", "levy_final_tax"):
             return False
+        if stmt_type == "CF" and code == "depreciation_amortisation":
+            if any(
+                bad in norm
+                for bad in (
+                    "capitalised", "capitalized", "government grant", "deferred income",
+                    "deferred credit", "deferred revenue", "rate of", "%", "useful li",
+                    "policy", "pakistani rupee", "exchange", "loan", "lease liability",
+                    "unwinding", "discount", "amortized cost", "amortised cost",
+                )
+            ):
+                return False
+        if stmt_type == "CF" and code in ("net_cash_cfo", "net_cash_cfi", "net_cash_cff"):
+            if "continued operations" in norm or "discontinued operations" in norm:
+                return False
         if stmt_type == "BS" and bs_section:
             if bs_section in ("EQUITY", "NON_CURRENT_LIABILITIES", "CURRENT_LIABILITIES") and code in _BS_ASSET_CONCEPTS:
                 return False
@@ -750,32 +825,147 @@ def _map_label(label: str, stmt_type: str, bs_section: Optional[str] = None, all
     return None
 
 
-def _find_year_columns(rows: List[List[Tuple[float, float, float, float, str]]]) -> Dict[int, float]:
-    """Locate x-centers for fiscal year columns from top rows."""
-    year_cols: Dict[int, float] = {}
-    for r in rows[:18]:
+_SHORT_DATE_COL_RE = re.compile(
+    r"^(?:\d{1,2})[-/](jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[-/](\d{2,4})$",
+    re.IGNORECASE,
+)
+
+
+def _find_ordered_year_columns(
+    rows: List[List[Tuple[float, float, float, float, str]]],
+    max_rows: int = 20,
+) -> List[Tuple[int, float]]:
+    """Locate ordered (fiscal_year, x_mid) column headers, preserving duplicate-year slots on Q1 BS."""
+    for r in rows[:max_rows]:
         found: List[Tuple[int, float]] = []
         for x0, y0, x1, y1, txt in r:
             clean = _nfkc(txt).strip("(),.:")
             if re.fullmatch(r"20(?:1[89]|2[0-7])", clean):
                 found.append((int(clean), (x0 + x1) / 2.0))
+            else:
+                m_sd = _SHORT_DATE_COL_RE.match(clean)
+                if m_sd:
+                    yy = int(m_sd.group(2))
+                    yr = (2000 + yy) if yy < 100 else yy
+                    if 2018 <= yr <= 2027:
+                        found.append((yr, (x0 + x1) / 2.0))
         if len(found) >= 2:
-            for yr, x_mid in found:
-                if yr not in year_cols:
-                    year_cols[yr] = x_mid
-            break
+            return sorted(found, key=lambda it: it[1])
+    return []
+
+
+def _find_year_columns(
+    rows: List[List[Tuple[float, float, float, float, str]]],
+    max_cols: int = 3,
+) -> Dict[int, float]:
+    """Locate x-centers for distinct fiscal year columns from top rows."""
+    ordered = _find_ordered_year_columns(rows)
+    year_cols: Dict[int, float] = {}
+    if not ordered:
+        return year_cols
+    # When max_cols <= 3 (annual mode), preserve unique years; if 4-col interim PL appears with allow max_cols=4, caller uses _select_quarterly_ytd_columns
+    for yr, x_mid in ordered:
+        if yr not in year_cols:
+            year_cols[yr] = x_mid
+    if len(ordered) > len(year_cols) and max_cols >= 4:
+        # Represent multi-column duplicate years using sentinel keys only for length check via _find_ordered_year_columns
+        return {idx: x_mid for idx, (_, x_mid) in enumerate(ordered[:max_cols])}
     return year_cols
+
+
+def compute_fiscal_period_info(
+    period_end_date: str,
+    fye_month_hint: int = 6,
+    is_interim: bool = False,
+) -> Tuple[int, str, bool]:
+    """Map an ISO period_end_date to (fiscal_year, period_type, is_cumulative_ytd)."""
+    m_dt = re.match(r"(20\d{2})-(\d{2})-(\d{2})", period_end_date or "")
+    if not m_dt:
+        return 2026, ("Q1" if is_interim else "FY"), is_interim
+    end_yr, end_mon = int(m_dt.group(1)), int(m_dt.group(2))
+    fye = fye_month_hint or 6
+    fy = end_yr if end_mon <= fye else end_yr + 1
+    if not is_interim:
+        return fy, "FY", False
+    months_in_fy = ((end_mon - fye - 1) % 12) + 1
+    if months_in_fy <= 3:
+        return fy, "Q1", True
+    if months_in_fy <= 6:
+        return fy, "H1", True
+    if months_in_fy <= 9:
+        return fy, "9M", True
+    return fy, "Q4", True
+
+
+def _select_quarterly_columns(
+    rows: List[List[Tuple[float, float, float, float, str]]],
+    stmt_type: str,
+    cur_fy: int,
+    pri_fy: int,
+) -> Tuple[Dict[str, float], Dict[str, int], float, bool]:
+    """
+    Disambiguate 2-column vs 4-column PSX quarterly tables (Three Months vs Cumulative Six/Nine Months).
+    Returns (slot_x_map {'CUR': x, 'PRI': x}, slot_fy_map {'CUR': fy, 'PRI': fy}, first_num_col_x, is_cumulative_ytd).
+    """
+    ordered = _find_ordered_year_columns(rows, max_rows=22)
+    if not ordered:
+        return {}, {"CUR": cur_fy, "PRI": pri_fy}, 300.0, True
+
+    first_num_col_x = min(x for _, x in ordered) - 35.0
+    if len(ordered) >= 4 and stmt_type in ("PL", "CF"):
+        # Inspect header rows to locate YTD ("nine"/"six"/"half"/"cumulative") vs standalone ("three"/"quarter")
+        x_ytd: List[float] = []
+        x_3m: List[float] = []
+        for r in rows[:16]:
+            for x0, _, x1, _, txt in r:
+                tl = _nfkc(txt).lower()
+                xm = (x0 + x1) / 2.0
+                if xm < first_num_col_x - 30.0:
+                    continue
+                if any(k in tl for k in ("nine", "six", "half", "cumul")):
+                    x_ytd.append(xm)
+                elif any(k in tl for k in ("three", "quarter")):
+                    x_3m.append(xm)
+        if x_ytd and x_3m:
+            pick_right = (sum(x_ytd) / len(x_ytd)) > (sum(x_3m) / len(x_3m))
+        elif x_ytd:
+            avg_ytd = sum(x_ytd) / len(x_ytd)
+            mid_x = (ordered[0][1] + ordered[-1][1]) / 2.0
+            pick_right = avg_ytd >= mid_x
+        else:
+            # PSX standard order is [Three Months (2 cols), Six/Nine Months YTD (2 cols)] on the right
+            pick_right = True
+        pair = ordered[-2:] if pick_right else ordered[:2]
+        slot_x = {"CUR": pair[0][1], "PRI": pair[1][1]}
+        slot_fy = {"CUR": cur_fy, "PRI": pri_fy}
+        return slot_x, slot_fy, first_num_col_x, True
+
+    # 2-column table (e.g. BS, CF, or Q1 PL)
+    pair = ordered[:2]
+    slot_x = {"CUR": pair[0][1], "PRI": pair[1][1]}
+    slot_fy = {"CUR": cur_fy, "PRI": pri_fy}
+    # Guard against an H1/9M PL showing only standalone Three Months without Six/Nine Months
+    header_blob = " ".join(" ".join(w[4].lower() for w in r) for r in rows[:16])
+    is_cum = True
+    if stmt_type in ("PL", "CF") and ("three month" in header_blob or "three-month" in header_blob or "quarter ended" in header_blob):
+        if not any(k in header_blob for k in ("six month", "six-month", "nine month", "nine-month", "half year")):
+            # Q1 standalone 3M IS cumulative YTD; only mark False if title indicates H1/9M Q-only
+            if "six" in header_blob or "nine" in header_blob or "second quarter" in header_blob or "third quarter" in header_blob:
+                is_cum = False
+    return slot_x, slot_fy, first_num_col_x, is_cum
 
 
 def _split_row_label_and_numbers(
     row: List[List[Tuple[float, float, float, float, str]]] | List[Tuple[float, float, float, float, str]],
-    year_cols: Dict[int, float],
-    default_current_yr: int,
-) -> Tuple[str, Dict[int, Tuple[float, str, Optional[float], Optional[str]]], Optional[str], List[float]]:
+    year_cols: Dict[Any, float],
+    default_current_yr: Any,
+    first_num_col_x: Optional[float] = None,
+    col_tol: float = 65.0,
+) -> Tuple[str, Dict[Any, Tuple[float, str, Optional[float], Optional[str]]], Optional[str], List[float]]:
     """
     Separate a visual row into:
     - text label on the left
-    - numeric values mapped by fiscal year as (raw_val, raw_text, proposed_val, reason)
+    - numeric values mapped by column key (fiscal year int or 'CUR'/'PRI' slot)
     - optional note reference
     - bounding box [x0, y0, x1, y1]
     """
@@ -789,7 +979,7 @@ def _split_row_label_and_numbers(
         round(max(w[3] for w in row), 1),
     ]
 
-    min_yr_x = min(year_cols.values()) - 45.0 if year_cols else 300.0
+    min_yr_x = first_num_col_x if first_num_col_x is not None else (min(year_cols.values()) - 45.0 if year_cols else 300.0)
     label_tokens: List[str] = []
     num_tokens: List[Tuple[float, float, str, Optional[float], Optional[str]]] = []
     note_ref: Optional[str] = None
@@ -799,7 +989,7 @@ def _split_row_label_and_numbers(
         raw_val, prop_val, reason = parse_number_with_audit(txt)
         if raw_val is not None and x_mid >= min_yr_x:
             num_tokens.append((x_mid, raw_val, txt, prop_val, reason))
-        elif re.fullmatch(r"\d{1,2}(?:\.\d{1,2})?", txt) and not num_tokens and x_mid < min_yr_x and x_mid >= 180.0:
+        elif re.fullmatch(r"\d{1,2}(?:\.\d{1,2})?", txt) and not num_tokens and x_mid < min_yr_x and x_mid >= 165.0:
             note_ref = txt
         elif raw_val is not None and not year_cols and x0 > 240.0:
             num_tokens.append((x_mid, raw_val, txt, prop_val, reason))
@@ -809,19 +999,23 @@ def _split_row_label_and_numbers(
             label_tokens.append(txt)
 
     label = " ".join(label_tokens).strip()
-    values_by_year: Dict[int, Tuple[float, str, Optional[float], Optional[str]]] = {}
+    values_by_year: Dict[Any, Tuple[float, str, Optional[float], Optional[str]]] = {}
 
     if num_tokens:
         if len(year_cols) >= 2:
             sorted_ycols = sorted(year_cols.items(), key=lambda kv: kv[1])
+            best_dist: Dict[Any, float] = {}
             for x_mid, raw_val, raw_txt, prop_val, reason in num_tokens:
                 closest_yr, closest_x = min(sorted_ycols, key=lambda kv: abs(kv[1] - x_mid))
-                if abs(closest_x - x_mid) <= 65.0 and closest_yr not in values_by_year:
+                dist = abs(closest_x - x_mid)
+                if dist <= col_tol and (closest_yr not in best_dist or dist < best_dist[closest_yr]):
+                    best_dist[closest_yr] = dist
                     values_by_year[closest_yr] = (raw_val, raw_txt, prop_val, reason)
         else:
+            pri_key = "PRI" if default_current_yr == "CUR" else (default_current_yr - 1)
             if len(num_tokens) >= 2:
                 values_by_year[default_current_yr] = (num_tokens[-2][1], num_tokens[-2][2], num_tokens[-2][3], num_tokens[-2][4])
-                values_by_year[default_current_yr - 1] = (num_tokens[-1][1], num_tokens[-1][2], num_tokens[-1][3], num_tokens[-1][4])
+                values_by_year[pri_key] = (num_tokens[-1][1], num_tokens[-1][2], num_tokens[-1][3], num_tokens[-1][4])
             elif len(num_tokens) == 1:
                 values_by_year[default_current_yr] = (num_tokens[0][1], num_tokens[0][2], num_tokens[0][3], num_tokens[0][4])
 
@@ -841,31 +1035,97 @@ def extract_statement_pages_from_rows(
     extraction_method: str,
     sector_code: str = "",
     source_fiscal_year: Optional[int] = None,
+    is_interim: bool = False,
+    fye_month_hint: int = 6,
 ) -> List[ExtractedStatement]:
-    """Parse current-year and prior-year comparative statements with section-aware subtotal & repair proof."""
-    all_rows_with_page: List[Tuple[int, List[Tuple[float, float, float, float, str]], Optional[Dict[int, float]]]] = []
-    year_cols: Dict[int, float] = {}
-    for pg_num, rows in pages_rows:
-        pg_ycols = _find_year_columns(rows)
-        if not year_cols and pg_ycols:
-            year_cols = pg_ycols
-        for r in rows:
-            all_rows_with_page.append((pg_num, r, pg_ycols or None))
+    """Parse current-year and prior-year comparative statements (Annual or Quarterly YTD) with audit proof."""
+    all_rows_with_page: List[Tuple[int, List[Tuple[float, float, float, float, str]], Optional[Dict[Any, float]], Optional[float], float]] = []
 
-    if year_cols:
-        sorted_yrs = sorted(year_cols.keys(), reverse=True)
-        cur_yr = sorted_yrs[0]
-        pri_yr = sorted_yrs[1] if len(sorted_yrs) > 1 else cur_yr - 1
+    if is_interim:
+        cur_fy, interim_ptype, _ = compute_fiscal_period_info(period_end_date, fye_month_hint, is_interim=True)
+        pri_fy = cur_fy - 1
+        year_cols: Dict[Any, float] = {}
+        global_first_num_x: Optional[float] = None
+        global_tol = 65.0
+        for pg_num, rows in pages_rows:
+            ordered = _find_ordered_year_columns(rows, max_rows=22)
+            slot_x, _, first_x, _ = _select_quarterly_columns(rows, stmt_type, cur_fy, pri_fy)
+            pg_tol = 65.0
+            if len(ordered) >= 4:
+                xs_sorted = sorted(x for _, x in ordered)
+                gaps = [xs_sorted[k + 1] - xs_sorted[k] for k in range(len(xs_sorted) - 1) if xs_sorted[k + 1] - xs_sorted[k] > 5.0]
+                if gaps:
+                    pg_tol = max(24.0, min(38.0, min(gaps) * 0.50))
+                else:
+                    pg_tol = 32.0
+            if not year_cols and slot_x:
+                year_cols = slot_x
+                global_first_num_x = first_x
+                global_tol = pg_tol
+            for r in rows:
+                all_rows_with_page.append((pg_num, r, slot_x or None, first_x if slot_x else global_first_num_x, pg_tol if slot_x else global_tol))
+        slot_keys = ("CUR", "PRI")
+        slot_meta = {
+            "CUR": {
+                "yr": cur_fy,
+                "ptype": interim_ptype,
+                "is_cum": stmt_type in ("PL", "CF"),
+                "is_comp": False,
+                "ped": period_end_date,
+            },
+            "PRI": {
+                "yr": pri_fy,
+                "ptype": "FY" if stmt_type == "BS" else interim_ptype,
+                "is_cum": False if stmt_type == "BS" else True,
+                "is_comp": True,
+                "ped": (
+                    f"{pri_fy}-{fye_month_hint:02d}-{calendar.monthrange(pri_fy, fye_month_hint)[1]:02d}"
+                    if stmt_type == "BS"
+                    else period_end_date
+                ),
+            },
+        }
+        # Re-check whether a 2-column PL inside an H1/9M PDF only showed standalone 3-month numbers
+        if stmt_type in ("PL", "CF"):
+            any_cum = True
+            for _, rows in pages_rows:
+                _, _, _, page_cum = _select_quarterly_columns(rows, stmt_type, cur_fy, pri_fy)
+                if not page_cum:
+                    any_cum = False
+            slot_meta["CUR"]["is_cum"] = any_cum
+            slot_meta["PRI"]["is_cum"] = any_cum
+        default_key: Any = "CUR"
     else:
-        cur_yr = default_current_yr
-        pri_yr = default_current_yr - 1
+        year_cols = {}
+        for pg_num, rows in pages_rows:
+            pg_ycols = _find_year_columns(rows)
+            if not year_cols and pg_ycols:
+                year_cols = pg_ycols
+            for r in rows:
+                all_rows_with_page.append((pg_num, r, pg_ycols or None, None, 65.0))
 
-    items_by_year: Dict[int, List[ExtractedLineItem]] = {cur_yr: [], pri_yr: []}
-    seen_by_year: Dict[int, set[str]] = {cur_yr: set(), pri_yr: set()}
+        if year_cols:
+            sorted_yrs = sorted(year_cols.keys(), reverse=True)
+            cur_yr = sorted_yrs[0]
+            pri_yr = sorted_yrs[1] if len(sorted_yrs) > 1 else cur_yr - 1
+        else:
+            cur_yr = default_current_yr
+            pri_yr = default_current_yr - 1
+        slot_keys = (cur_yr, pri_yr)
+        slot_meta = {
+            cur_yr: {"yr": cur_yr, "ptype": "FY", "is_cum": False, "is_comp": False, "ped": period_end_date},
+            pri_yr: {"yr": pri_yr, "ptype": "FY", "is_cum": False, "is_comp": True, "ped": period_end_date},
+        }
+        default_key = cur_yr
 
-    # Buffers for label-less BS subtotals so multi-subtotal Equity & Eq+Liab are disambiguated
-    equity_subtotals: Dict[int, List[Tuple[int, float, str, Optional[float], Optional[str], List[float]]]] = {cur_yr: [], pri_yr: []}
-    liab_subtotals: Dict[int, List[Tuple[int, float, str, Optional[float], Optional[str], List[float]]]] = {cur_yr: [], pri_yr: []}
+    items_by_year: Dict[Any, List[ExtractedLineItem]] = {k: [] for k in slot_keys}
+    seen_by_year: Dict[Any, set[str]] = {k: set() for k in slot_keys}
+
+    # Buffers for label-less BS subtotals & multi-line CF depreciation/amortisation summing
+    equity_subtotals: Dict[Any, List[Tuple[int, float, str, Optional[float], Optional[str], List[float]]]] = {k: [] for k in slot_keys}
+    liab_subtotals: Dict[Any, List[Tuple[int, float, str, Optional[float], Optional[str], List[float]]]] = {k: [] for k in slot_keys}
+    cf_da_candidates: Dict[Any, List[Tuple[bool, ExtractedLineItem]]] = {k: [] for k in slot_keys}
+    cf_past_cfo_adjustments: bool = False
 
     bs_section: Optional[str] = None
     in_authorized_capital: bool = False
@@ -874,16 +1134,18 @@ def extract_statement_pages_from_rows(
     last_pl_label_was_opex: bool = False
     prev_unnumbered_label: str = ""
 
-    for pg_num, row, pg_ycols in all_rows_with_page:
+    for pg_num, row, pg_ycols, pg_first_x, pg_tol in all_rows_with_page:
         active_ycols = pg_ycols if (pg_ycols and len(pg_ycols) >= 2) else year_cols
-        label, vals_by_yr, note_ref, bbox = _split_row_label_and_numbers(row, active_ycols, cur_yr)
+        label, vals_by_yr, note_ref, bbox = _split_row_label_and_numbers(
+            row, active_ycols, default_key, first_num_col_x=pg_first_x, col_tol=pg_tol
+        )
         label_lower = label.lower()
         norm_hdr = re.sub(r"\s*[-–—]\s*", "-", label_lower).strip()
 
         if stmt_type == "BS":
             if "authorized share capital" in norm_hdr or "authorised share capital" in norm_hdr or "authorized capital" in norm_hdr or "authorised capital" in norm_hdr:
                 in_authorized_capital = True
-            elif any(k in norm_hdr for k in ("issued, subscribed", "paid-up", "paid up", "capital reserve", "revenue reserve", "unappropriated", "shareholders' equity")):
+            elif any(k in norm_hdr for k in ("issued ordinary", "issued, subscribed", "issued share capital", "paid-up", "paid up", "capital reserve", "revenue reserve", "unappropriated", "shareholders' equity")):
                 in_authorized_capital = False
 
             # Update section header ONLY on pure header lines (no numbers) and never on "current portion of non-current..."
@@ -925,7 +1187,7 @@ def extract_statement_pages_from_rows(
                 prev_unnumbered_label = ""
             continue
 
-        if stmt_type == "BS" and in_authorized_capital and not any(k in norm_hdr for k in ("issued, subscribed", "paid-up", "paid up")):
+        if stmt_type == "BS" and in_authorized_capital and not any(k in norm_hdr for k in ("issued ordinary", "issued, subscribed", "paid-up", "paid up")):
             # Do not mistake Authorised Share Capital or its label-less subtotal for Paid-Up Capital / Total Equity
             prev_unnumbered_label = ""
             continue
@@ -957,50 +1219,74 @@ def extract_statement_pages_from_rows(
 
         # Handle label-less rows
         if stmt_type == "BS" and not concept and not label:
-            if bs_section == "NON_CURRENT_ASSETS" and "non_current_assets" not in seen_by_year[cur_yr]:
+            if bs_section == "NON_CURRENT_ASSETS" and "non_current_assets" not in seen_by_year[default_key]:
                 concept = "non_current_assets"
                 label = "Total Non-Current Assets (Subtotal)"
             elif bs_section == "CURRENT_ASSETS":
-                if "current_assets" not in seen_by_year[cur_yr]:
+                if "current_assets" not in seen_by_year[default_key]:
                     concept = "current_assets"
                     label = "Total Current Assets (Subtotal)"
-                elif "total_assets" not in seen_by_year[cur_yr]:
-                    nca_it = next((i for i in items_by_year[cur_yr] if i.concept_code == "non_current_assets"), None)
-                    ca_it = next((i for i in items_by_year[cur_yr] if i.concept_code == "current_assets"), None)
-                    cand_rv = vals_by_yr.get(cur_yr, (None,))[0]
-                    if nca_it and ca_it and cand_rv is not None and abs((nca_it.reported_value + ca_it.reported_value) - cand_rv) <= max(10.0, abs(cand_rv) * 0.005):
-                        concept = "total_assets"
-                        label = "Total Assets (Subtotal)"
+                elif "total_assets" not in seen_by_year[default_key]:
+                    nca_it = next((i for i in items_by_year[default_key] if i.concept_code == "non_current_assets"), None)
+                    ca_it = next((i for i in items_by_year[default_key] if i.concept_code == "current_assets"), None)
+                    cand_rv = vals_by_yr.get(default_key, (None,))[0]
+                    if cand_rv is not None:
+                        nca_ca_match = bool(
+                            nca_it
+                            and ca_it
+                            and abs((nca_it.reported_value + ca_it.reported_value) - cand_rv) <= max(10.0, abs(cand_rv) * 0.005)
+                        )
+                        eq_liab_match = False
+                        if not nca_ca_match and ca_it and cand_rv > ca_it.reported_value:
+                            te_it = next((i for i in items_by_year[default_key] if i.concept_code == "total_equity"), None)
+                            tl_it = next((i for i in items_by_year[default_key] if i.concept_code == "total_liabilities"), None)
+                            tel_it = next((i for i in items_by_year[default_key] if i.concept_code == "total_equity_and_liabilities"), None)
+                            te_est = te_it.reported_value if te_it else (max((c[1] for c in equity_subtotals[default_key]), default=None))
+                            if tl_it:
+                                tl_est = tl_it.reported_value
+                            else:
+                                ncl_i = next((i for i in items_by_year[default_key] if i.concept_code == "non_current_liabilities"), None)
+                                cl_i = next((i for i in items_by_year[default_key] if i.concept_code == "current_liabilities"), None)
+                                tl_est = (ncl_i.reported_value + cl_i.reported_value) if (ncl_i and cl_i) else None
+                            if te_est is not None and tl_est is not None and abs((te_est + tl_est) - cand_rv) <= max(10.0, abs(cand_rv) * 0.005):
+                                eq_liab_match = True
+                            elif tel_it is not None and abs(tel_it.reported_value - cand_rv) <= max(10.0, abs(cand_rv) * 0.005):
+                                eq_liab_match = True
+                            elif any(abs(c[1] - cand_rv) <= max(10.0, abs(cand_rv) * 0.005) for c in liab_subtotals[default_key]):
+                                eq_liab_match = True
+                        if nca_ca_match or eq_liab_match:
+                            concept = "total_assets"
+                            label = "Total Assets (Subtotal)"
             elif bs_section == "EQUITY" and not in_authorized_capital:
-                for yr, (rv, rt, pv, rsn) in vals_by_yr.items():
-                    if yr in equity_subtotals:
-                        equity_subtotals[yr].append((pg_num, rv, rt, pv, rsn, bbox))
+                for sk, (rv, rt, pv, rsn) in vals_by_yr.items():
+                    if sk in equity_subtotals:
+                        equity_subtotals[sk].append((pg_num, rv, rt, pv, rsn, bbox))
                 continue
-            elif bs_section == "NON_CURRENT_LIABILITIES" and "non_current_liabilities" not in seen_by_year[cur_yr]:
+            elif bs_section == "NON_CURRENT_LIABILITIES" and "non_current_liabilities" not in seen_by_year[default_key]:
                 concept = "non_current_liabilities"
                 label = "Total Non-Current Liabilities (Subtotal)"
             elif bs_section == "CURRENT_LIABILITIES":
-                if "current_liabilities" not in seen_by_year[cur_yr]:
+                if "current_liabilities" not in seen_by_year[default_key]:
                     concept = "current_liabilities"
                     label = "Total Current Liabilities (Subtotal)"
                 else:
-                    for yr, (rv, rt, pv, rsn) in vals_by_yr.items():
-                        if yr in liab_subtotals:
-                            liab_subtotals[yr].append((pg_num, rv, rt, pv, rsn, bbox))
+                    for sk, (rv, rt, pv, rsn) in vals_by_yr.items():
+                        if sk in liab_subtotals:
+                            liab_subtotals[sk].append((pg_num, rv, rt, pv, rsn, bbox))
                     continue
 
         # Handle label-less PL Operating Profit subtotal immediately after opex (e.g. FFC p. 430)
-        if stmt_type == "PL" and not concept and not label and last_pl_label_was_opex and "operating_profit_ebit" not in seen_by_year[cur_yr]:
-            gp_it = next((i for i in items_by_year[cur_yr] if i.concept_code == "gross_profit"), None)
-            cand_rv = vals_by_yr.get(cur_yr, (None,))[0]
+        if stmt_type == "PL" and not concept and not label and last_pl_label_was_opex and "operating_profit_ebit" not in seen_by_year[default_key]:
+            gp_it = next((i for i in items_by_year[default_key] if i.concept_code == "gross_profit"), None)
+            cand_rv = vals_by_yr.get(default_key, (None,))[0]
             if gp_it and cand_rv is not None and abs((gp_it.reported_value - pl_opex_sum_cur) - cand_rv) <= max(10.0, abs(gp_it.reported_value) * 0.02):
                 concept = "operating_profit_ebit"
                 label = "Operating Profit (Subtotal)"
 
         if stmt_type == "PL":
             if concept in ("admin_expenses", "distribution_cost", "operating_expenses"):
-                if cur_yr in vals_by_yr:
-                    pl_opex_sum_cur += abs(vals_by_yr[cur_yr][0])
+                if default_key in vals_by_yr:
+                    pl_opex_sum_cur += abs(vals_by_yr[default_key][0])
                 last_pl_label_was_opex = True
             else:
                 last_pl_label_was_opex = False
@@ -1008,22 +1294,97 @@ def extract_statement_pages_from_rows(
         if not concept or concept.endswith("_header"):
             continue
 
-        for yr, (raw_val, raw_txt, prop_val, reason) in vals_by_yr.items():
-            if yr not in items_by_year or concept in seen_by_year[yr]:
+        # NRL/PAEL Net Revenue guard: if an earlier row captured turnover_net without "net" in its label,
+        # and a subsequent row explicitly says "Net revenue"/"Net sales"/"Net turnover", promote earlier to turnover_gross.
+        if stmt_type == "PL" and concept == "turnover_net" and re.search(r"\bnet\b", label_lower):
+            for sk in slot_keys:
+                if "turnover_net" in seen_by_year[sk] and "turnover_gross" not in seen_by_year[sk]:
+                    prev_net = next((it for it in items_by_year[sk] if it.concept_code == "turnover_net"), None)
+                    if prev_net is not None and not re.search(r"\bnet\b", prev_net.raw_label.lower()):
+                        prev_net.concept_code = "turnover_gross"
+                        seen_by_year[sk].add("turnover_gross")
+                        seen_by_year[sk].discard("turnover_net")
+
+        if stmt_type == "CF":
+            if any(h in norm_hdr for h in ("investing activities", "financing activities")):
+                cf_past_cfo_adjustments = True
+            if concept in ("cash_generated_from_operations", "net_cash_cfo", "net_cash_cfi", "capex", "net_cash_cff"):
+                cf_past_cfo_adjustments = True
+            if concept == "depreciation_amortisation":
+                if cf_past_cfo_adjustments:
+                    continue
+                is_comb_da = any(
+                    k in label_lower
+                    for k in (
+                        "depreciation and amort",
+                        "depreciation & amort",
+                        "depreciation, depletion and amort",
+                    )
+                )
+                for sk, (raw_val, raw_txt, prop_val, reason) in vals_by_yr.items():
+                    if sk not in cf_da_candidates:
+                        continue
+                    # Reject tiny note-reference numbers (e.g. Note 7.1, 8.1, 31) masquerading as values
+                    if reporting_scale >= 1000.0 and 0 < abs(raw_val) < 100.0:
+                        continue
+                    yr_num = slot_meta[sk]["yr"]
+                    cf_da_candidates[sk].append(
+                        (
+                            is_comb_da,
+                            ExtractedLineItem(
+                                concept_code="depreciation_amortisation",
+                                raw_label=label,
+                                reported_value=abs(raw_val),
+                                page_number=pg_num,
+                                statement_type="CF",
+                                fiscal_year=yr_num,
+                                note_ref=note_ref,
+                                is_comparative=slot_meta[sk]["is_comp"],
+                                bbox=bbox,
+                                raw_value_text=raw_txt,
+                                proposed_value=abs(prop_val) if prop_val is not None else None,
+                                correction_reason=reason,
+                            ),
+                        )
+                    )
+                last_mapped_code = concept
                 continue
+
+        for sk, (raw_val, raw_txt, prop_val, reason) in vals_by_yr.items():
+            if sk not in items_by_year:
+                continue
+            if concept in seen_by_year[sk]:
+                if (
+                    stmt_type == "CF"
+                    and concept == "net_cash_cfo"
+                    and "net cash" in label_lower
+                ):
+                    prev_cfo = next((it for it in items_by_year[sk] if it.concept_code == "net_cash_cfo"), None)
+                    if prev_cfo is not None and "net cash" not in prev_cfo.raw_label.lower():
+                        if "cash_generated_from_operations" not in seen_by_year[sk]:
+                            prev_cfo.concept_code = "cash_generated_from_operations"
+                            seen_by_year[sk].add("cash_generated_from_operations")
+                        else:
+                            items_by_year[sk].remove(prev_cfo)
+                        seen_by_year[sk].discard("net_cash_cfo")
+                    else:
+                        continue
+                else:
+                    continue
             if concept in ("eps_basic", "eps_diluted") and abs(raw_val) > 5000:
                 continue
-            seen_by_year[yr].add(concept)
-            items_by_year[yr].append(
+            yr_num = slot_meta[sk]["yr"]
+            seen_by_year[sk].add(concept)
+            items_by_year[sk].append(
                 ExtractedLineItem(
                     concept_code=concept,
                     raw_label=label,
                     reported_value=raw_val,
                     page_number=pg_num,
                     statement_type=stmt_type,
-                    fiscal_year=yr,
+                    fiscal_year=yr_num,
                     note_ref=note_ref,
-                    is_comparative=(yr != cur_yr),
+                    is_comparative=slot_meta[sk]["is_comp"],
                     bbox=bbox,
                     raw_value_text=raw_txt,
                     proposed_value=prop_val,
@@ -1032,34 +1393,91 @@ def extract_statement_pages_from_rows(
             )
         last_mapped_code = concept
 
+    # Resolve multi-line CF depreciation & amortisation with double-count guard
+    if stmt_type == "CF":
+        for sk in slot_keys:
+            cands = cf_da_candidates.get(sk) or []
+            if not cands or "depreciation_amortisation" in seen_by_year[sk]:
+                continue
+            comb_items = [it for is_c, it in cands if is_c]
+            comp_items = [it for is_c, it in cands if not is_c]
+            comp_sum = sum(abs(it.reported_value) for it in comp_items)
+            if comb_items and (not comp_items or max(abs(it.reported_value) for it in comb_items) >= 0.85 * comp_sum):
+                chosen_da = max(comb_items, key=lambda it: abs(it.reported_value))
+                items_by_year[sk].append(chosen_da)
+                seen_by_year[sk].add("depreciation_amortisation")
+            else:
+                # Deduplicate identical raw_label + reported_value pairs across wrapped rows, then sum components
+                dedup_da: List[ExtractedLineItem] = []
+                seen_pairs: set[Tuple[str, float]] = set()
+                for _, it in cands:
+                    pk = (it.raw_label.strip().lower(), round(abs(it.reported_value), 2))
+                    if pk not in seen_pairs:
+                        seen_pairs.add(pk)
+                        dedup_da.append(it)
+                if dedup_da:
+                    total_da = sum(abs(it.reported_value) for it in dedup_da)
+                    first_da = dedup_da[0]
+                    joined_lbl = (
+                        first_da.raw_label
+                        if len(dedup_da) == 1
+                        else (" + ".join(it.raw_label for it in dedup_da))[:245]
+                    )
+                    any_prop = [it.proposed_value for it in dedup_da if it.proposed_value is not None]
+                    sum_prop = (
+                        sum(abs(it.proposed_value) if it.proposed_value is not None else abs(it.reported_value) for it in dedup_da)
+                        if any_prop
+                        else None
+                    )
+                    items_by_year[sk].append(
+                        ExtractedLineItem(
+                            concept_code="depreciation_amortisation",
+                            raw_label=joined_lbl,
+                            reported_value=total_da,
+                            page_number=first_da.page_number,
+                            statement_type="CF",
+                            fiscal_year=first_da.fiscal_year,
+                            note_ref=first_da.note_ref,
+                            is_comparative=first_da.is_comparative,
+                            bbox=first_da.bbox,
+                            raw_value_text=first_da.raw_value_text if len(dedup_da) == 1 else f"sum({len(dedup_da)} lines)",
+                            proposed_value=sum_prop,
+                            correction_reason=first_da.correction_reason if len(dedup_da) == 1 else None,
+                        )
+                    )
+                    seen_by_year[sk].add("depreciation_amortisation")
+
     # Post-processing: resolve ambiguous subtotals, derive Liabilities, prove typographic repairs
     results: List[ExtractedStatement] = []
-    for yr in (cur_yr, pri_yr):
-        items = items_by_year[yr]
+    for sk in slot_keys:
+        yr = slot_meta[sk]["yr"]
+        ptype = slot_meta[sk]["ptype"]
+        is_cum = slot_meta[sk]["is_cum"]
+        is_comp = slot_meta[sk]["is_comp"]
+        base_ped = slot_meta[sk]["ped"]
+        items = items_by_year[sk]
         if len(items) < 2:
             continue
         vals = {it.concept_code: it for it in items}
 
-        # Derive total_assets from non_current_assets + current_assets if total_assets missing/unreconciled
+        # Derive total_assets / total_liabilities / total_equity from subtotals when unlabelled
         if stmt_type == "BS":
-            # 1) Resolve liabilities candidate(s) (distinguish Total Liabilities vs Total Equity & Liabilities)
             ncl_it = vals.get("non_current_liabilities")
             cl_it = vals.get("current_liabilities")
             ta_it = vals.get("total_assets")
-            # True assets target if total_assets has typographic proposal
             ta_target = (ta_it.proposed_value if (ta_it and ta_it.proposed_value) else (ta_it.reported_value if ta_it else None))
 
-            if "total_liabilities" not in vals and liab_subtotals.get(yr):
-                for pg_n, rv, rt, pv, rsn, bx in liab_subtotals[yr]:
+            if "total_liabilities" not in vals and liab_subtotals.get(sk):
+                for pg_n, rv, rt, pv, rsn, bx in liab_subtotals[sk]:
                     cand_v = pv if pv is not None else rv
                     if ncl_it and cl_it and abs(cand_v - (ncl_it.reported_value + cl_it.reported_value)) <= max(5.0, abs(cand_v) * 0.01):
-                        li = ExtractedLineItem("total_liabilities", "Total Liabilities (Subtotal)", rv, pg_n, "BS", yr, is_comparative=(yr != cur_yr), bbox=bx, raw_value_text=rt, proposed_value=pv, correction_reason=rsn)
+                        li = ExtractedLineItem("total_liabilities", "Total Liabilities (Subtotal)", rv, pg_n, "BS", yr, is_comparative=is_comp, bbox=bx, raw_value_text=rt, proposed_value=pv, correction_reason=rsn)
                         items.append(li)
                         vals["total_liabilities"] = li
                         break
                     elif ta_target and abs(cand_v - ta_target) <= max(5.0, abs(ta_target) * 0.01):
                         if "total_equity_and_liabilities" not in vals:
-                            li = ExtractedLineItem("total_equity_and_liabilities", "Total Equity and Liabilities (Subtotal)", rv, pg_n, "BS", yr, is_comparative=(yr != cur_yr), bbox=bx, raw_value_text=rt, proposed_value=pv, correction_reason=rsn)
+                            li = ExtractedLineItem("total_equity_and_liabilities", "Total Equity and Liabilities (Subtotal)", rv, pg_n, "BS", yr, is_comparative=is_comp, bbox=bx, raw_value_text=rt, proposed_value=pv, correction_reason=rsn)
                             items.append(li)
                             vals["total_equity_and_liabilities"] = li
 
@@ -1071,27 +1489,25 @@ def extract_statement_pages_from_rows(
                     cl_it.page_number,
                     "BS",
                     yr,
-                    is_comparative=(yr != cur_yr),
+                    is_comparative=is_comp,
                 )
                 items.append(li)
                 vals["total_liabilities"] = li
 
-            # 2) Resolve total_equity from collected EQUITY subtotals (last/matching Assets - Liabilities, NOT first subtotal)
-            if "total_equity" not in vals and equity_subtotals.get(yr):
+            if "total_equity" not in vals and equity_subtotals.get(sk):
                 chosen = None
                 tl_it = vals.get("total_liabilities")
                 if ta_target and tl_it:
                     expected_eq = ta_target - tl_it.reported_value
-                    for cand in equity_subtotals[yr]:
+                    for cand in equity_subtotals[sk]:
                         cv = cand[3] if cand[3] is not None else cand[1]
                         if abs(cv - expected_eq) <= max(5.0, abs(ta_target) * 0.005):
                             chosen = cand
                             break
                 if chosen is None:
-                    # Pick the largest/final equity subtotal (e.g. FFC 264.8B > 193.1B Revenue Reserves)
-                    chosen = max(equity_subtotals[yr], key=lambda c: (c[3] if c[3] is not None else c[1], equity_subtotals[yr].index(c)))
+                    chosen = max(equity_subtotals[sk], key=lambda c: (c[3] if c[3] is not None else c[1], equity_subtotals[sk].index(c)))
                 pg_n, rv, rt, pv, rsn, bx = chosen
-                li = ExtractedLineItem("total_equity", "Total Equity (Subtotal)", rv, pg_n, "BS", yr, is_comparative=(yr != cur_yr), bbox=bx, raw_value_text=rt, proposed_value=pv, correction_reason=rsn)
+                li = ExtractedLineItem("total_equity", "Total Equity (Subtotal)", rv, pg_n, "BS", yr, is_comparative=is_comp, bbox=bx, raw_value_text=rt, proposed_value=pv, correction_reason=rsn)
                 items.append(li)
                 vals["total_equity"] = li
 
@@ -1167,13 +1583,16 @@ def extract_statement_pages_from_rows(
                     tax_it.verification_evidence = ev_tax
                     audit_notes_list.append(ev_tax)
 
-        m_dt = re.match(r"20\d{2}-(\d{2})-(\d{2})", period_end_date)
-        if m_dt:
-            mm, dd = int(m_dt.group(1)), int(m_dt.group(2))
-            last_day = calendar.monthrange(yr, mm)[1]
-            yr_period_end = f"{yr}-{mm:02d}-{min(dd, last_day):02d}"
+        if is_interim:
+            yr_period_end = base_ped
         else:
-            yr_period_end = f"{yr}-06-30"
+            m_dt = re.match(r"20\d{2}-(\d{2})-(\d{2})", base_ped)
+            if m_dt:
+                mm, dd = int(m_dt.group(1)), int(m_dt.group(2))
+                last_day = calendar.monthrange(yr, mm)[1]
+                yr_period_end = f"{yr}-{mm:02d}-{min(dd, last_day):02d}"
+            else:
+                yr_period_end = f"{yr}-06-30"
 
         v_status, val_errors, conf_score = classify_statement_validation(
             stmt_type=stmt_type,
@@ -1188,7 +1607,8 @@ def extract_statement_pages_from_rows(
                 ticker=ticker,
                 fiscal_year=yr,
                 period_end_date=yr_period_end,
-                period_type="FY",
+                period_type=ptype,
+                is_cumulative_ytd=is_cum,
                 basis=basis,
                 statement_type=stmt_type,
                 currency="PKR",
@@ -1198,7 +1618,7 @@ def extract_statement_pages_from_rows(
                 source_sha256=source_sha256,
                 source_fiscal_year=source_fiscal_year,
                 extraction_method=extraction_method,
-                is_comparative_column=(yr != cur_yr),
+                is_comparative_column=is_comp,
                 line_items=items,
                 validation_errors=val_errors,
                 validation_status=v_status,
@@ -1265,8 +1685,18 @@ def validate_statement_items(
                     errors.append(f"Gross profit arithmetic check: GP={gp:,.0f} vs Rev-COS={expected_gp:,.0f}")
         pbt = vals.get("profit_before_tax")
         tax = vals.get("income_tax") if vals.get("income_tax") is not None else vals.get("taxation")
+        levy = vals.get("levy_final_tax")
         if pbt is not None and tax is not None and pat is not None and abs(pbt) > 0:
-            if abs((pbt - abs(tax)) - pat) > max(5.0, abs(pbt) * 0.05) and abs((pbt + tax) - pat) > max(5.0, abs(pbt) * 0.05):
+            tol_p = max(5.0, abs(pbt) * 0.05)
+            tax_ok = (
+                abs((pbt - abs(tax)) - pat) <= tol_p
+                or abs((pbt + tax) - pat) <= tol_p
+                or (levy is not None and (
+                    abs((pbt - abs(tax) - abs(levy)) - pat) <= tol_p
+                    or abs((pbt + tax + levy) - pat) <= tol_p
+                ))
+            )
+            if not tax_ok:
                 errors.append(f"PL tax reconciliation mismatch: PBT={pbt:,.0f}, Tax={tax:,.0f}, PAT={pat:,.0f}")
 
     elif stmt_type == "CF":
@@ -1470,6 +1900,8 @@ class PDFExtractor:
         fye_month_hint: int = 6,
         sector_code: str = "",
         ocr_cache_dir: Optional[Path] = None,
+        save_artifacts: bool = False,
+        is_interim: Optional[bool] = None,
     ):
         self.pdf_path = pdf_path
         self.ticker = ticker
@@ -1478,7 +1910,13 @@ class PDFExtractor:
         self.sha256 = sha256_file(pdf_path)
         self.filename = Path(pdf_path).name
         self.source_fiscal_year = extract_fy_from_filename(self.filename)
-        self.ocr_cache_dir = ocr_cache_dir or Path("C:/FYP2/data/extracted/ocr")
+        self.ocr_cache_dir = ocr_cache_dir or (Path(__file__).resolve().parents[4] / "data/extracted/ocr")
+        self.save_artifacts = save_artifacts
+        self.is_interim = (
+            is_interim
+            if is_interim is not None
+            else any(k in pdf_path.lower() for k in ("quarterly", "interim", "quarter"))
+        )
 
     def extract(self, enable_ocr_fallback: bool = True) -> List[ExtractedStatement]:
         doc = fitz.open(self.pdf_path)
@@ -1486,15 +1924,16 @@ class PDFExtractor:
             statements = self._extract_digital(doc, enable_ocr_fallback=enable_ocr_fallback)
             if not statements and enable_ocr_fallback:
                 statements = self._extract_via_tesseract_ocr(doc)
-            self._save_extraction_artifact(statements)
+            if self.save_artifacts:
+                self._save_extraction_artifact(statements)
             return statements
         finally:
             doc.close()
 
     def _split_virtual_views(self, page: fitz.Page) -> List[Tuple[Optional[fitz.Rect], str, List[List[Tuple[float, float, float, float, str]]]]]:
-        """Split 2-up landscape book-spread pages (e.g. PPL, HCAR) into left and right virtual pages with normalized x-coords."""
+        """Split 2-up landscape book-spread pages (e.g. PPL, HCAR, PRL) into left and right virtual pages with normalized x-coords."""
         rect = page.rect
-        if rect.width > rect.height * 1.15 and rect.width >= 900.0:
+        if rect.width > rect.height * 1.15 and rect.width >= 780.0:
             mid = rect.width / 2.0
             left_clip = fitz.Rect(0, 0, mid, rect.height)
             right_clip = fitz.Rect(mid, 0, rect.width, rect.height)
@@ -1517,10 +1956,13 @@ class PDFExtractor:
         if sum(1 for i in range(0, n_pages, sample_step) if len(doc[i].get_text().strip()) > 80) < 2:
             return []
 
-        matched_pages: List[Tuple[int, str, str, float, str, List[List[Tuple[float, float, float, float, str]]], int]] = []
+        matched_pages: List[Tuple[int, str, str, float, str, List[List[Tuple[float, float, float, float, str]]], int, Optional[str]]] = []
         period_end_date: Optional[str] = None
         fiscal_year = self.source_fiscal_year or 2024
         running_basis = "UNCONSOLIDATED"
+        prev_view_bs_needs_assets: Optional[Tuple[str, float, str]] = None
+        detected_interim = self.is_interim
+        max_cols = 4 if self.is_interim else 3
 
         for i in range(n_pages):
             page = doc[i]
@@ -1535,7 +1977,6 @@ class PDFExtractor:
                 elif "consolidated financial statements" in fl[:450] or "audit of the consolidated" in fl[:450]:
                     running_basis = "CONSOLIDATED"
 
-            prev_view_bs_needs_assets: Optional[Tuple[str, float, str]] = None
             for clip, view_text, rows in self._split_virtual_views(page):
                 if len(view_text.strip()) < 80 or not rows:
                     continue
@@ -1553,20 +1994,24 @@ class PDFExtractor:
                             used_ocr_fallback = True
                             vl = view_text.lower()
 
+                if not detected_interim and "condensed interim" in vl[:450]:
+                    detected_interim = True
+                    max_cols = 4
+
                 vl_norm = re.sub(r"\s*[-–—]\s*", "-", vl)
                 top_text = " ".join(" ".join(w[4] for w in r) for r in rows[:14])
                 stmt_type, basis = detect_statement_header(top_text, full_page_text=view_text)
                 if stmt_type is None:
-                    stmt_type, basis = _detect_structural_statement(rows, view_text, inherited_basis=running_basis)
+                    stmt_type, basis = _detect_structural_statement(rows, view_text, inherited_basis=running_basis, max_cols=max_cols)
                 elif basis == "UNCONSOLIDATED" and "unconsolidated" not in vl and "separate financial" not in vl:
                     if "consolidated" not in vl[:400]:
                         basis = running_basis
 
-                # Handle 2-up landscape BS spread where LEFT has Equity & Liabilities and RIGHT has Assets without repeating header
-                if stmt_type is None and prev_view_bs_needs_assets is not None and clip is not None:
+                # Handle 2-up landscape BS continuation (both same-page RIGHT half and next-page LEFT half)
+                if stmt_type is None and prev_view_bs_needs_assets is not None:
                     if (
-                        ("non-current assets" in vl_norm or "current assets" in vl_norm)
-                        and ("property, plant" in vl or "total assets" in vl or "cash and bank" in vl)
+                        ("non-current assets" in vl_norm or "non current assets" in vl_norm or "current assets" in vl_norm)
+                        and any(k in vl for k in ("property, plant", "operating fixed assets", "fixed assets", "total assets", "cash and bank", "cash and cash equivalents", "stores", "trade debts"))
                         and not any(ex in vl[:500] for ex in ("statement of profit", "notes to", "vertical analysis", "horizontal analysis", "six years", "ten years", "summary of"))
                     ):
                         stmt_type = "BS"
@@ -1578,18 +2023,21 @@ class PDFExtractor:
                 if not re.search(r"\d[\d,]{3,}", view_text):
                     continue
 
-                ycols = _find_year_columns(rows)
-                if len(ycols) > 3:
+                ordered_cols = _find_ordered_year_columns(rows, max_rows=22) if detected_interim else []
+                ycols = _find_year_columns(rows, max_cols=max_cols)
+                n_cols = len(ordered_cols) if ordered_cols else len(ycols)
+                if n_cols > max_cols:
                     continue
 
                 scale = detect_scale(view_text)
                 parsed = parse_period_end(view_text, self.fye_month_hint)
+                pg_ped = parsed[1] if parsed else None
                 if parsed and period_end_date is None:
                     fiscal_year, period_end_date = parsed
                 method = "TESSERACT_OCR_V5" if used_ocr_fallback else "PYMUPDF_COORDS"
-                matched_pages.append((i + 1, stmt_type, basis, scale, method, rows, len(ycols)))
+                matched_pages.append((i + 1, stmt_type, basis, scale, method, rows, n_cols, pg_ped))
 
-                if stmt_type == "BS" and "total assets" not in vl and "non-current assets" not in vl_norm:
+                if stmt_type == "BS" and "total assets" not in vl and "non-current assets" not in vl_norm and "non current assets" not in vl_norm:
                     if clip is not None:
                         prev_view_bs_needs_assets = (basis, scale, method)
                     elif i + 1 < n_pages:
@@ -1599,14 +2047,14 @@ class PDFExtractor:
                         nl = next_raw.lower()
                         nl_norm = re.sub(r"\s*[-–—]\s*", "-", nl)
                         if (
-                            ("non-current assets" in nl_norm or "current assets" in nl_norm)
-                            and ("property, plant" in nl or "total assets" in nl or "cash and bank" in nl)
+                            ("non-current assets" in nl_norm or "non current assets" in nl_norm or "current assets" in nl_norm)
+                            and any(k in nl for k in ("property, plant", "operating fixed assets", "fixed assets", "total assets", "cash and bank", "cash and cash equivalents", "stores", "trade debts"))
                             and not any(ex in nl[:500] for ex in ("statement of profit", "notes to", "note ", "vertical analysis", "horizontal analysis", "six years", "ten years", "summary of"))
                         ):
                             next_rows = cluster_words_into_rows(next_pg)
-                            next_ycols = _find_year_columns(next_rows)
-                            if 2 <= len(next_ycols) <= 3:
-                                matched_pages.append((i + 2, "BS", basis, detect_scale(next_raw), method, next_rows, len(next_ycols)))
+                            next_ycols = _find_year_columns(next_rows, max_cols=max_cols)
+                            if 2 <= len(next_ycols) <= max_cols:
+                                matched_pages.append((i + 2, "BS", basis, detect_scale(next_raw), method, next_rows, len(next_ycols), pg_ped))
 
         if not matched_pages:
             return []
@@ -1616,27 +2064,29 @@ class PDFExtractor:
             period_end_date = f"{fiscal_year}-{self.fye_month_hint:02d}-{last_day:02d}"
 
         # Group contiguous pages into clusters; allow multiple non-contiguous clusters per (basis, stmt_type)
-        # so an early commentary page never blocks the actual financial statement later in the PDF.
         clusters: Dict[Tuple[str, str], List[Dict[str, Any]]] = {}
-        for pg_num, stmt_type, basis, scale, method, rows, n_ycols in matched_pages:
+        for pg_num, stmt_type, basis, scale, method, rows, n_ycols, pg_ped in matched_pages:
             key = (basis, stmt_type)
             clist = clusters.setdefault(key, [])
             if clist and (pg_num - clist[-1]["pages"][-1][0] <= 2) and len(clist[-1]["pages"]) < 4:
                 clist[-1]["pages"].append((pg_num, rows))
                 if method == "TESSERACT_OCR_V5":
                     clist[-1]["method"] = "TESSERACT_OCR_V5"
-            elif 2 <= n_ycols <= 3:
-                clist.append({"scale": scale, "method": method, "pages": [(pg_num, rows)]})
+                if not clist[-1].get("ped") and pg_ped:
+                    clist[-1]["ped"] = pg_ped
+            elif 2 <= n_ycols <= max_cols:
+                clist.append({"scale": scale, "method": method, "pages": [(pg_num, rows)], "ped": pg_ped})
 
         results: List[ExtractedStatement] = []
         for (basis, stmt_type), clist in clusters.items():
             for info in clist:
+                use_ped = info.get("ped") or period_end_date
                 stmts = extract_statement_pages_from_rows(
                     pages_rows=info["pages"],
                     stmt_type=stmt_type,
                     basis=basis,
                     default_current_yr=fiscal_year,
-                    period_end_date=period_end_date,
+                    period_end_date=use_ped,
                     reporting_scale=info["scale"],
                     source_file=self.filename,
                     source_sha256=self.sha256,
@@ -1644,9 +2094,140 @@ class PDFExtractor:
                     extraction_method=info["method"],
                     sector_code=self.sector_code,
                     source_fiscal_year=self.source_fiscal_year,
+                    is_interim=detected_interim,
+                    fye_month_hint=self.fye_month_hint,
                 )
                 results.extend(stmts)
+        if not detected_interim:
+            self._backfill_cf_da_from_notes(doc, results)
         return results
+
+    def _backfill_cf_da_from_notes(self, doc: fitz.Document, results: List[ExtractedStatement]) -> None:
+        """
+        When a PSX Cash Flow Statement starts at 'Cash generated from operations (Note X)'
+        without listing D&A on the face of the CF statement, extract & sum non-cash D&A
+        from the corresponding 'Cash generated from operations' / 'Adjustments for non-cash items' note.
+        """
+        missing_cf = [
+            st for st in results
+            if st.statement_type == "CF"
+            and not any(li.concept_code == "depreciation_amortisation" for li in st.line_items)
+        ]
+        if not missing_cf:
+            return
+
+        target_years = {st.fiscal_year for st in missing_cf}
+        note_da_by_basis_yr: Dict[Tuple[str, int], Tuple[float, float, str, int]] = {}
+        running_basis = "UNCONSOLIDATED"
+
+        for p_idx in range(len(doc)):
+            page = doc[p_idx]
+            full_raw = _nfkc(page.get_text("text"))
+            if len(full_raw.strip()) < 100:
+                continue
+            fl = re.sub(r"\s+", " ", full_raw).lower()
+            if "auditor" in fl[:350] or (len(full_raw.strip()) < 500 and "financial statements" in fl):
+                if "unconsolidated financial statements" in fl[:450] or "audit of the unconsolidated" in fl[:450]:
+                    running_basis = "UNCONSOLIDATED"
+                elif "consolidated financial statements" in fl[:450] or "audit of the consolidated" in fl[:450]:
+                    running_basis = "CONSOLIDATED"
+            if "depreciation" not in fl:
+                continue
+            if not any(k in fl for k in ("cash generated from operations", "adjustments for non-cash", "adjustments for:", "profit before tax", "profit before levy")):
+                continue
+            if any(ex in fl[:500] for ex in ("six years", "ten years", "horizontal analysis", "vertical analysis", "summary of significant accounting")):
+                continue
+
+            for _, view_text, rows in self._split_virtual_views(page):
+                vl = view_text.lower()
+                if "depreciation" not in vl:
+                    continue
+                if not any(k in vl for k in ("cash generated from operations", "adjustments for", "profit before tax", "profit before levy")):
+                    continue
+                ycols = _find_year_columns(rows, max_cols=3)
+                if len(ycols) < 2 or not (set(ycols.keys()) & target_years):
+                    continue
+                v_basis = running_basis
+                if "unconsolidated" in vl[:400] or "separate" in vl[:400]:
+                    v_basis = "UNCONSOLIDATED"
+                elif "consolidated" in vl[:400]:
+                    v_basis = "CONSOLIDATED"
+                note_scale = detect_scale(view_text)
+                sorted_y = sorted(ycols.keys(), reverse=True)
+                def_yr = sorted_y[0]
+
+                yr_cands: Dict[int, List[Tuple[bool, str, float]]] = {y: [] for y in sorted_y}
+                for r in rows:
+                    lbl, vals_yr, _, _ = _split_row_label_and_numbers(r, ycols, def_yr)
+                    if not lbl or not vals_yr:
+                        continue
+                    ll = lbl.lower()
+                    if any(stop in ll for stop in ("working capital changes", "effect on cash flows", "cash generated from operations")):
+                        if yr_cands and any(yr_cands.values()):
+                            break
+                    mapped = _map_label(lbl, "CF")
+                    if mapped != "depreciation_amortisation":
+                        continue
+                    is_comb = any(k in ll for k in ("depreciation and amort", "depreciation & amort", "depreciation, depletion and amort"))
+                    for yk, (rv, _, pv, _) in vals_yr.items():
+                        if yk not in yr_cands:
+                            continue
+                        use_v = abs(pv) if (pv is not None and abs(pv) > abs(rv) * 50) else abs(rv)
+                        if note_scale >= 1000.0 and 0 < use_v < 100.0:
+                            continue
+                        if note_scale == 1.0 and 0 < use_v < 50_000.0:
+                            continue
+                        yr_cands[yk].append((is_comb, lbl, use_v))
+
+                for yk, clist in yr_cands.items():
+                    if not clist:
+                        continue
+                    comb = [c for c in clist if c[0]]
+                    comps = [c for c in clist if not c[0]]
+                    comp_s = sum(c[2] for c in comps)
+                    if comb and (not comps or max(c[2] for c in comb) >= 0.85 * comp_s):
+                        best_c = max(comb, key=lambda c: c[2])
+                        tot_v, lbl_str = best_c[2], best_c[1]
+                    else:
+                        seen_p: set[Tuple[str, float]] = set()
+                        ded: List[Tuple[str, float]] = []
+                        for _, lb, vv in clist:
+                            pk = (lb.strip().lower(), round(vv, 2))
+                            if pk not in seen_p:
+                                seen_p.add(pk)
+                                ded.append((lb, vv))
+                        tot_v = sum(vv for _, vv in ded)
+                        lbl_str = ded[0][0] if len(ded) == 1 else (" + ".join(lb for lb, _ in ded))[:220]
+                    pkr_val = tot_v * note_scale
+                    if pkr_val >= 500_000.0 and (v_basis, yk) not in note_da_by_basis_yr:
+                        note_da_by_basis_yr[(v_basis, yk)] = (tot_v, note_scale, f"{lbl_str} (CFO Note)", p_idx + 1)
+
+        for st in missing_cf:
+            hit = note_da_by_basis_yr.get((st.basis, st.fiscal_year))
+            if not hit:
+                continue
+            raw_tot, n_scale, n_lbl, n_pg = hit
+            # Align note value to CF statement's reporting_scale
+            cf_sc = st.reporting_scale or 1000.0
+            conv_val = raw_tot * (n_scale / cf_sc)
+            cfo_it = next((li for li in st.line_items if li.concept_code in ("net_cash_cfo", "cash_generated_from_operations")), None)
+            # Sanity check: if note_scale was misdetected as 1.0 on a '000 note (e.g. SAZEW), check magnitude vs CFO
+            if cfo_it and abs(cfo_it.reported_value) > 0:
+                ratio_cfo = abs(conv_val) / abs(cfo_it.reported_value)
+                if ratio_cfo < 0.0005 and 0.005 <= (ratio_cfo * 1000.0) <= 2.5:
+                    conv_val *= 1000.0
+            if conv_val * cf_sc >= 500_000.0:
+                st.line_items.append(
+                    ExtractedLineItem(
+                        concept_code="depreciation_amortisation",
+                        raw_label=n_lbl[:250],
+                        reported_value=round(conv_val, 3),
+                        page_number=n_pg,
+                        statement_type="CF",
+                        fiscal_year=st.fiscal_year,
+                        is_comparative=st.is_comparative_column,
+                    )
+                )
 
     def _extract_via_tesseract_ocr(self, doc: fitz.Document) -> List[ExtractedStatement]:
         """Targeted coordinate-aware Tesseract OCR for scanned PDFs."""
@@ -1682,11 +2263,13 @@ class PDFExtractor:
                 pass
 
         if not candidate_pages:
-            # Render 85 DPI header crops on main thread, then run Tesseract OCR across 4 worker threads
+            # Scan image-only pages directly first (mixed PDFs with digital narrative + scanned statements like PPL_Q), else stride 3 across 20%-90%
             start_idx = max(0, int(n_pages * 0.20))
             end_idx = min(n_pages, int(n_pages * 0.90))
+            img_indices = [idx for idx in range(1, n_pages) if len(doc[idx].get_text("text").strip()) < 80]
+            scan_indices = img_indices[:18] if (0 < len(img_indices) <= 24) else list(range(start_idx, end_idx, 3))
             crop_jobs: List[Tuple[int, Image.Image]] = []
-            for idx in range(start_idx, end_idx, 3):
+            for idx in scan_indices:
                 page = doc[idx]
                 rect = page.rect
                 pix = page.get_pixmap(dpi=85, clip=fitz.Rect(0, 0, rect.width, rect.height * 0.28))
@@ -1751,20 +2334,21 @@ class PDFExtractor:
             with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
                 ocr_pages_payload = list(pool.map(_extract_full, full_jobs))
 
-        cache_file.parent.mkdir(parents=True, exist_ok=True)
-        cache_file.write_text(
-            json.dumps(
-                {
-                    "ticker": self.ticker,
-                    "file_name": self.filename,
-                    "sha256": self.sha256,
-                    "tesseract_version": str(pytesseract.get_tesseract_version()),
-                    "ocr_pages": ocr_pages_payload,
-                },
-                indent=2,
-            ),
-            encoding="utf-8",
-        )
+        if self.save_artifacts:
+            cache_file.parent.mkdir(parents=True, exist_ok=True)
+            cache_file.write_text(
+                json.dumps(
+                    {
+                        "ticker": self.ticker,
+                        "file_name": self.filename,
+                        "sha256": self.sha256,
+                        "tesseract_version": str(pytesseract.get_tesseract_version()),
+                        "ocr_pages": ocr_pages_payload,
+                    },
+                    indent=2,
+                ),
+                encoding="utf-8",
+            )
         return self._parse_cached_ocr({"ocr_pages": ocr_pages_payload}, fiscal_year, period_end_date)
 
     def _parse_cached_ocr(self, cached: Dict[str, Any], fiscal_year: int, period_end_date: str) -> List[ExtractedStatement]:
@@ -1796,6 +2380,8 @@ class PDFExtractor:
                 extraction_method="TESSERACT_OCR_V5",
                 sector_code=self.sector_code,
                 source_fiscal_year=self.source_fiscal_year,
+                is_interim=self.is_interim,
+                fye_month_hint=self.fye_month_hint,
             )
             results.extend(stmts)
         return results

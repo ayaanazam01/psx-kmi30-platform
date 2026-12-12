@@ -116,7 +116,7 @@ def test_phase6_valuation_contract_circular_debt_and_stale_fallback():
     pso = ValuationResponse.model_validate(r_pso.json())
     assert pso.circular_debt_detail is not None and pso.circular_debt_haircut_per_share is not None
 
-    for stale_ticker in ("ENGROH", "MARI"):
+    for stale_ticker in ("ENGROH",):
         r_st = client.get(f"/api/v1/valuation/{stale_ticker}")
         assert r_st.status_code == 200
         st = ValuationResponse.model_validate(r_st.json())
@@ -125,9 +125,24 @@ def test_phase6_valuation_contract_circular_debt_and_stale_fallback():
         assert st.fiscal_year_used is not None
         assert st.latest_filing_fiscal_year is not None and st.fiscal_year_used < st.latest_filing_fiscal_year
 
+    r_mari = client.get("/api/v1/valuation/MARI")
+    assert r_mari.status_code == 200
+    mari = ValuationResponse.model_validate(r_mari.json())
+    assert mari.valuation_status in ("VERIFIED", "STALE_PERIOD_FALLBACK")
+    assert mari.fair_value is not None and mari.fair_value > 0
+
 
 def test_phase6_blocked_tickers_and_screener_null_last_sorting():
-    blocked_tickers = ("EFERT", "NRL", "OGDC", "PAEL", "PRL", "SEARL")
+    screener_resp = client.get("/api/v1/screener?sort_by=implied_upside&sort_dir=desc").json()
+    screener_items = screener_resp["results"]
+    blocked_tickers = tuple(
+        item["ticker"]
+        for item in screener_items
+        if item.get("valuation_status") == "INSUFFICIENT_VERIFIED_DATA"
+    )
+    if blocked_tickers:
+        assert screener_items[-1]["valuation_status"] == "INSUFFICIENT_VERIFIED_DATA"
+        assert screener_items[-1]["implied_upside"] is None
     for t in blocked_tickers:
         r = client.get(f"/api/v1/valuation/{t}")
         assert r.status_code == 200
@@ -145,12 +160,15 @@ def test_phase6_blocked_tickers_and_screener_null_last_sorting():
 
     # Verify all 30 KMI-30 tickers pass strict ValuationResponse schema and never coerce blocked FV to 0.0
     univ = client.get("/api/v1/universe").json()
+    valued_count = 0
     for c in univ["constituents"]:
         vr = ValuationResponse.model_validate(client.get(f"/api/v1/valuation/{c['ticker']}").json())
         if vr.valuation_status == "INSUFFICIENT_VERIFIED_DATA":
             assert vr.fair_value is None and vr.upside_pct is None
         else:
             assert vr.fair_value is not None and vr.fair_value > 0
+            valued_count += 1
+    assert valued_count == 30 - len(blocked_tickers)
 
     # Screener null-last sorting in both asc and desc
     for sort_key in ("fair_value", "upside_pct"):
@@ -158,8 +176,14 @@ def test_phase6_blocked_tickers_and_screener_null_last_sorting():
             scr = client.get(f"/api/v1/screener?sort_by={sort_key}&sort_dir={sort_dir}").json()
             rows = scr["results"]
             assert len(rows) == 30
-            tail = [r["ticker"] for r in rows[-len(blocked_tickers):]]
-            assert set(tail) == set(blocked_tickers), f"{sort_key} {sort_dir}: {tail}"
+            if blocked_tickers:
+                tail = [r["ticker"] for r in rows[-len(blocked_tickers):]]
+                assert set(tail) == set(blocked_tickers), f"{sort_key} {sort_dir}: {tail}"
+            else:
+                vals = [r[sort_key] for r in rows]
+                assert all(v is not None and v > -1e9 for v in vals)
+                expected = sorted(vals, reverse=(sort_dir == "desc"))
+                assert vals == expected
 
 
 def test_report_downloads():

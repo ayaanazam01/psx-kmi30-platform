@@ -20,6 +20,7 @@ from backend.app.services.valuation.valuation_engine import (
     check_da_sanity,
     compute_bank_residual_income,
     compute_circular_debt_haircut,
+    compute_cyclical_cycle_anchors,
     compute_dcf_sensitivity_grid,
     compute_effective_tax_rate,
     compute_fcff_dcf,
@@ -324,3 +325,128 @@ def test_zero_negative_dcf_excluded_and_divergence_warning_triggered():
     assert abs(sum(blend["normalized_weights"].values()) - 1.0) < 1e-6
     assert blend["valuation_divergence_warning"] is True
     assert blend["divergence_details"]["spread_ratio"] > 0.50
+
+
+def test_phase7_through_the_cycle_margin_fade_eliminates_peak_trough_distortion():
+    """Phase 7: Cyclical DCF fades Stage-1 margins/CapEx smoothly to 8Y through-the-cycle median."""
+    hist = {
+        yr: {
+            "turnover_net": 100e9,
+            "operating_profit_ebit": 20e9,  # 20% through-the-cycle median margin
+            "capex": 5e9,
+            "depreciation_amortisation": 4e9,
+        }
+        for yr in range(2018, 2026)
+    }
+
+    # Case A: Cyclical peak (36% margin -> fades down toward 20%, lowering FV vs flat peak extrapolation)
+    peak_facts = {
+        "turnover_net": 100e9,
+        "operating_profit_ebit": 36e9,
+        "capex": 5e9,
+        "depreciation_amortisation": 4e9,
+    }
+    anchors_peak = compute_cyclical_cycle_anchors(hist, peak_facts, eff_tax=0.35)
+    assert anchors_peak is not None and anchors_peak["years_count"] == 8
+    assert abs(anchors_peak["median_ebit_margin"] - 0.20) < 1e-6
+    assert abs(anchors_peak["current_ebit_margin"] - 0.36) < 1e-6
+
+    base_fcff_peak = 100e9 * (0.36 * (1.0 - 0.35) + 0.04 - 0.05)
+    dcf_cyc_peak = compute_fcff_dcf(
+        base_fcff=base_fcff_peak,
+        stage1_growth=0.06,
+        terminal_growth=0.03,
+        wacc=0.20,
+        cash_pkr=5e9,
+        total_debt_pkr=10e9,
+        minority_interest_pkr=0.0,
+        trade_debts_pkr=0.0,
+        circular_debt_haircut=0.0,
+        shares_outstanding=1e9,
+        turnover_pkr=100e9,
+        sector_code="CEMENT",
+        cyclical_anchors=anchors_peak,
+    )
+    dcf_raw_peak = compute_fcff_dcf(
+        base_fcff=base_fcff_peak,
+        stage1_growth=0.06,
+        terminal_growth=0.03,
+        wacc=0.20,
+        cash_pkr=5e9,
+        total_debt_pkr=10e9,
+        minority_interest_pkr=0.0,
+        trade_debts_pkr=0.0,
+        circular_debt_haircut=0.0,
+        shares_outstanding=1e9,
+        turnover_pkr=100e9,
+        sector_code="CEMENT",
+        cyclical_anchors=None,
+    )
+    assert dcf_cyc_peak["status"] == "VALID" and dcf_cyc_peak["cyclical_normalization"] is not None
+    margins_peak = [row["ebit_margin"] for row in dcf_cyc_peak["projections"]]
+    assert margins_peak == sorted(margins_peak, reverse=True)
+    assert abs(margins_peak[-1] - 0.20) < 1e-4
+    assert dcf_cyc_peak["intrinsic_value_pkr"] < dcf_raw_peak["intrinsic_value_pkr"]
+
+    # Case B: Cyclical trough (9% margin, positive FCFF -> fades upward toward 20%, raising FV)
+    trough_facts = {
+        "turnover_net": 100e9,
+        "operating_profit_ebit": 9e9,
+        "capex": 5e9,
+        "depreciation_amortisation": 4e9,
+    }
+    anchors_trough = compute_cyclical_cycle_anchors(hist, trough_facts, eff_tax=0.35)
+    base_fcff_trough = 100e9 * (0.09 * (1.0 - 0.35) + 0.04 - 0.05)
+    dcf_cyc_trough = compute_fcff_dcf(
+        base_fcff=base_fcff_trough,
+        stage1_growth=0.06,
+        terminal_growth=0.03,
+        wacc=0.20,
+        cash_pkr=5e9,
+        total_debt_pkr=10e9,
+        minority_interest_pkr=0.0,
+        trade_debts_pkr=0.0,
+        circular_debt_haircut=0.0,
+        shares_outstanding=1e9,
+        turnover_pkr=100e9,
+        sector_code="CEMENT",
+        cyclical_anchors=anchors_trough,
+    )
+    dcf_raw_trough = compute_fcff_dcf(
+        base_fcff=base_fcff_trough,
+        stage1_growth=0.06,
+        terminal_growth=0.03,
+        wacc=0.20,
+        cash_pkr=5e9,
+        total_debt_pkr=10e9,
+        minority_interest_pkr=0.0,
+        trade_debts_pkr=0.0,
+        circular_debt_haircut=0.0,
+        shares_outstanding=1e9,
+        turnover_pkr=100e9,
+        sector_code="CEMENT",
+        cyclical_anchors=None,
+    )
+    assert dcf_cyc_trough["status"] == "VALID"
+    margins_trough = [row["ebit_margin"] for row in dcf_cyc_trough["projections"]]
+    assert margins_trough == sorted(margins_trough)
+    assert abs(margins_trough[-1] - 0.20) < 1e-4
+    assert dcf_cyc_trough["intrinsic_value_pkr"] > dcf_raw_trough["intrinsic_value_pkr"]
+
+    # Case C: Negative base_fcff still rejected cleanly even with cyclical anchors
+    dcf_neg = compute_fcff_dcf(
+        base_fcff=-1e8,
+        stage1_growth=0.06,
+        terminal_growth=0.03,
+        wacc=0.20,
+        cash_pkr=5e9,
+        total_debt_pkr=10e9,
+        minority_interest_pkr=0.0,
+        trade_debts_pkr=0.0,
+        circular_debt_haircut=0.0,
+        shares_outstanding=1e9,
+        turnover_pkr=100e9,
+        sector_code="CEMENT",
+        cyclical_anchors=anchors_peak,
+    )
+    assert dcf_neg["status"] == "INVALID" and dcf_neg["intrinsic_value_pkr"] is None

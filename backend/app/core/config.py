@@ -17,7 +17,9 @@ class Settings(BaseSettings):
         "http://localhost:5173",
         "http://127.0.0.1:5173",
         "http://localhost:3000",
-        "http://127.0.0.1:3000"
+        "http://127.0.0.1:3000",
+        "https://psx-kmi30.vercel.app",
+        "https://psx-kmi30-api.vercel.app",
     ]
     BACKEND_CORS_ORIGIN_REGEX: Optional[str] = r"https://.*\.vercel\.app"
 

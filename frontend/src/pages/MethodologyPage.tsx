@@ -53,7 +53,25 @@ export default function MethodologyPage() {
       </div>
 
       <div className="bg-[#111827] border border-slate-800 rounded-xl p-5 space-y-3 text-xs text-slate-300 leading-relaxed">
-        <h2 className="text-sm font-semibold text-white">4. Anti-Lookahead &amp; Clean-Room Limitations</h2>
+        <h2 className="text-sm font-semibold text-white">4. 8-Pillar Quantitative Ranking Weights (PSX-Calibrated)</h2>
+        <p>
+          Cross-sectional percentile scores (5th–95th percentile winsorized) combine 8 pillars with dynamic missing-pillar
+          re-normalization (never zero-imputing unavailable metrics):
+        </p>
+        <ul className="list-disc pl-5 space-y-1">
+          <li><strong>Cash Flow Quality (20%)</strong> — Primary reality check against PSX circular debt and accrual-inflated earnings.</li>
+          <li><strong>Growth (20%)</strong> — Captures compounding revenue and earnings trajectory over stagnant low-P/E traps.</li>
+          <li><strong>Value (16%)</strong> — Anchors ranking with verified Margin of Safety and Earnings Yield without overriding growth.</li>
+          <li><strong>Quality (14%)</strong> — ROE, ROA, and Piotroski F-Score balanced to avoid double-counting Cash Flow &amp; Solvency.</li>
+          <li><strong>Momentum (10%)</strong> — Split- and dividend-adjusted 6M/12M returns complementing growth and filtering falling knives.</li>
+          <li><strong>Balance Sheet Health (7%)</strong> — Debt/Equity, Current Ratio, and Altman Z&apos;-Score (KMI-30 pre-screens solvency).</li>
+          <li><strong>Dividend Sustainability (7%)</strong> — Respects PSX income culture without penalizing cash-retaining compounders.</li>
+          <li><strong>Low Volatility (6%)</strong> — Inverse annualized volatility and beta without overly penalizing high-beta compounders.</li>
+        </ul>
+      </div>
+
+      <div className="bg-[#111827] border border-slate-800 rounded-xl p-5 space-y-3 text-xs text-slate-300 leading-relaxed">
+        <h2 className="text-sm font-semibold text-white">5. Anti-Lookahead &amp; Clean-Room Limitations</h2>
         <ul className="list-disc pl-5 space-y-1">
           <li>ML walk-forward features enforce <code>filing_date &le; signal_date</code> with purged + 45-day embargo CV folds.</li>
           <li>No external private caches or legacy datasets were imported; all PDFs under <code>Reports/</code> were freshly processed.</li>

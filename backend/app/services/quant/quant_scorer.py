@@ -2,14 +2,14 @@
 Phase 7: Transparent Multi-Factor Quantitative Ranking & Screening Engine.
 
 Computes winsorized cross-sectional percentile ranks (0-100) across 8 explainable dimensions:
-- Value (20%): Valuation Margin of Safety + Earnings Yield (1/PE) + Book Yield (1/PB)
-- Quality (20%): ROE + ROA + Piotroski F-Score
-- Growth (12%): YoY Revenue Growth + 3Y Revenue/PAT CAGR
-- Balance Sheet Health (12%): Low Debt/Equity + Current Ratio + Altman Z'
-- Cash Flow Quality (12%): CFO / Net Income + FCF Margin + Low Sloan Accruals
-- Dividend Sustainability (8%): Dividend Yield + Earnings Coverage
-- Momentum (8%): 6M + 12M split/dividend-adjusted Price Momentum
-- Low Volatility (8%): Inverse 1Y Annualized Volatility & Inverse Beta
+- Cash Flow Quality (20%): CFO / Net Income + FCF Margin + Low Sloan Accruals
+- Growth (20%): YoY Revenue Growth + YoY Net Income Growth + 3Y Revenue CAGR
+- Value (16%): Valuation Margin of Safety + Earnings Yield (1/PE)
+- Quality (14%): ROE + ROA + Piotroski F-Score
+- Momentum (10%): 6M + 12M split/dividend-adjusted Price Momentum
+- Balance Sheet Health (7%): Low Debt/Equity + Current Ratio + Altman Z'
+- Dividend Sustainability (7%): Dividend Yield + Earnings Coverage
+- Low Volatility (6%): Inverse 1Y Annualized Volatility & Inverse Beta
 Weights normalize cleanly over available dimensions (never zero-imputing missing factors).
 """
 
@@ -29,20 +29,22 @@ from backend.app.models.company import Company, Sector
 from backend.app.models.fundamental_metric import FundamentalMetric
 from backend.app.models.quant import FactorScore
 from backend.app.models.valuation import ValuationRun
+from backend.app.services.ratios.fundamental_engine import compute_company_ttm_snapshot
 
 logger = logging.getLogger(__name__)
-MARKET_SUMMARY_PATH = Path("C:/FYP2/data/processed/market_summary.json")
-QUANT_RANKING_PATH = Path("C:/FYP2/data/processed/quant_ranking.json")
+_ROOT_DIR = Path(__file__).resolve().parents[4]
+MARKET_SUMMARY_PATH = _ROOT_DIR / "data/processed/market_summary.json"
+QUANT_RANKING_PATH = _ROOT_DIR / "data/processed/quant_ranking.json"
 
 FACTOR_WEIGHTS = {
-    "value_score": 0.20,
-    "quality_score": 0.20,
-    "growth_score": 0.12,
-    "balance_sheet_score": 0.12,
-    "cash_flow_score": 0.12,
-    "dividend_score": 0.08,
-    "momentum_score": 0.08,
-    "low_volatility_score": 0.08,
+    "cash_flow_score": 0.20,
+    "growth_score": 0.20,
+    "value_score": 0.16,
+    "quality_score": 0.14,
+    "momentum_score": 0.10,
+    "balance_sheet_score": 0.07,
+    "dividend_score": 0.07,
+    "low_volatility_score": 0.06,
 }
 
 
@@ -78,7 +80,6 @@ def _blend_subscores(sub_maps: List[Dict[str, Optional[float]]], tickers: List[s
 
 
 def run_quant_scoring() -> Dict[str, Any]:
-    QUANT_RANKING_PATH.parent.mkdir(parents=True, exist_ok=True)
     market_map = {}
     if MARKET_SUMMARY_PATH.exists():
         try:
@@ -125,7 +126,11 @@ def run_quant_scoring() -> Dict[str, Any]:
                 .first()
             )
             mkt = market_map.get(t, {})
-            ey = (1.0 / comp.psx_pe_ttm) if (comp.psx_pe_ttm and comp.psx_pe_ttm > 0) else None
+            ttm = compute_company_ttm_snapshot(db, comp, sec.code, market_price_pkr=comp.latest_price_pkr)
+            ttm_pe = ttm.get("ttm_pe") if ttm.get("has_ttm") else None
+            ey = (1.0 / ttm_pe) if (ttm_pe and ttm_pe > 0) else ((1.0 / comp.psx_pe_ttm) if (comp.psx_pe_ttm and comp.psx_pe_ttm > 0) else None)
+            fcf_pat = ttm.get("fcf_to_pat_conversion") if ttm.get("has_ttm") else mmap.get("cfo_to_net_income")
+            roe_val = ttm.get("ttm_roe") if (ttm.get("has_ttm") and ttm.get("ttm_roe") is not None) else mmap.get("roe")
 
             raw[t] = {
                 "company": comp,
@@ -133,7 +138,7 @@ def run_quant_scoring() -> Dict[str, Any]:
                 "mos": vbase.margin_of_safety if (vbase and vbase.is_applicable) else None,
                 "dq": vbase.data_quality_score if vbase else None,
                 "ey": ey,
-                "roe": mmap.get("roe"),
+                "roe": roe_val,
                 "roa": mmap.get("roa"),
                 "npm": mmap.get("net_profit_margin"),
                 "f_score": mmap.get("piotroski_f_score"),
@@ -145,7 +150,7 @@ def run_quant_scoring() -> Dict[str, Any]:
                 "cagr_3y": mmap.get("revenue_cagr_3y"),
                 "de": mmap.get("debt_to_equity"),
                 "cr": mmap.get("current_ratio"),
-                "cfo_ni": mmap.get("cfo_to_net_income"),
+                "cfo_ni": fcf_pat if fcf_pat is not None else mmap.get("cfo_to_net_income"),
                 "fcf_m": mmap.get("fcf_margin"),
                 "div_y": mmap.get("dividend_yield"),
                 "div_cov": mmap.get("dividend_coverage_earnings"),
@@ -260,7 +265,7 @@ def run_quant_scoring() -> Dict[str, Any]:
             f_row = FactorScore(
                 company_id=item["company"].id,
                 as_of_date=as_of,
-                methodology_version="v1.0.0",
+                methodology_version="v2.0.0",
                 value_score=item["value_score"],
                 quality_score=item["quality_score"],
                 momentum_score=item["momentum_score"],
@@ -310,7 +315,6 @@ def run_quant_scoring() -> Dict[str, Any]:
             "weights": FACTOR_WEIGHTS,
             "ranking": out_rows,
         }
-        QUANT_RANKING_PATH.write_text(json.dumps(payload, indent=2), encoding="utf-8")
         return payload
     finally:
         db.close()

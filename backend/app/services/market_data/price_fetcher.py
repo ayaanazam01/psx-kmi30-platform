@@ -13,11 +13,10 @@ import json
 import logging
 import math
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import TYPE_CHECKING, Any, Dict, List, Optional
 
-import numpy as np
-import pandas as pd
-import yfinance as yf
+if TYPE_CHECKING:
+    import pandas as pd
 
 from backend.app.core.config import settings
 from backend.app.db.session import SessionLocal
@@ -26,9 +25,10 @@ from backend.app.models.market_data import CorporateAction, MarketObservation
 
 logger = logging.getLogger(__name__)
 
-BENCHMARKS_PATH = Path("C:/FYP2/data/raw/metadata/psx_portal_financial_benchmarks.json")
-MARKET_SUMMARY_PATH = Path("C:/FYP2/data/processed/market_summary.json")
-MACRO_RATES_PATH = Path(__file__).resolve().parents[4] / "data/raw/market/macro_rates.json"
+_ROOT_DIR = Path(__file__).resolve().parents[4]
+BENCHMARKS_PATH = _ROOT_DIR / "data/raw/metadata/psx_portal_financial_benchmarks.json"
+MARKET_SUMMARY_PATH = _ROOT_DIR / "data/processed/market_summary.json"
+MACRO_RATES_PATH = _ROOT_DIR / "data/raw/market/macro_rates.json"
 
 
 def build_macro_rates() -> dict:
@@ -92,6 +92,9 @@ def fetch_prices(
     Fetch daily unadjusted OHLCV + Adj Close + Dividends + Stock Splits from Yahoo Finance (.KA).
     Never invents synthetic prices; returns empty DataFrame if unavailable.
     """
+    import pandas as pd
+    import yfinance as yf
+
     yf_ticker = psx_to_yf_ticker(ticker_psx)
     ticker_obj = yf.Ticker(yf_ticker)
 
@@ -141,6 +144,8 @@ def fetch_prices(
 
 def persist_market_observations(company: Company, df: pd.DataFrame, db_session, portal_info: Optional[Dict[str, Any]] = None) -> Dict[str, int]:
     """Idempotent upsert of MarketObservation + CorporateAction rows."""
+    import pandas as pd
+
     obs_inserted = 0
     act_inserted = 0
 
@@ -256,6 +261,9 @@ def compute_market_analytics(db_session) -> Dict[str, Any]:
     Blume-adjusted beta, 52W high/low, annualized volatility, and 6M/12M momentum.
     Updates Company.latest_price_pkr / market_cap_pkr if needed and saves market_summary.json.
     """
+    import numpy as np
+    import pandas as pd
+
     MARKET_SUMMARY_PATH.parent.mkdir(parents=True, exist_ok=True)
     companies = db_session.query(Company).order_by(Company.ticker).all()
 

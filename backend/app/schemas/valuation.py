@@ -100,6 +100,8 @@ class ValuationResponse(BaseModel):
     fiscal_year_used: Optional[int] = None
     latest_filing_fiscal_year: Optional[int] = None
     basis: Optional[str] = None
+    base_period: Optional[str] = None
+    has_ttm: bool = False
 
     current_price: Optional[float] = None
     unadjusted_fair_value: Optional[float] = None
@@ -144,13 +146,22 @@ def derive_statement_validation_status(
     fiscal_year_used: Optional[int] = None,
 ) -> tuple[StatementValidationStatus, Optional[int]]:
     """Return (statement_validation_status, latest_filing_fiscal_year) for a company."""
-    rows = (
-        db.query(FinancialStatement.fiscal_year, FinancialStatement.validation_status)
-        .filter(FinancialStatement.company_id == company_id)
+    raw_rows = (
+        db.query(
+            FinancialStatement.fiscal_year,
+            FinancialStatement.validation_status,
+            FinancialStatement.source_file_name,
+        )
+        .filter(
+            FinancialStatement.company_id == company_id,
+            FinancialStatement.period_type.in_(("FY", "ANNUAL")),
+        )
         .all()
     )
-    if not rows:
+    if not raw_rows:
         return "REJECTED", None
+    non_q = [(fy, vs) for fy, vs, src in raw_rows if "_quarterly_" not in (src or "").lower()]
+    rows = non_q if non_q else [(fy, vs) for fy, vs, _ in raw_rows]
 
     max_fy = max(r[0] for r in rows)
     if fiscal_year_used is not None:
@@ -202,6 +213,8 @@ def extract_composite_contract(
             "fiscal_year_used": None,
             "latest_filing_fiscal_year": latest_filing_fy,
             "basis": params.get("basis"),
+            "base_period": None,
+            "has_ttm": False,
             "current_price": round(price, 2) if price is not None else None,
             "unadjusted_fair_value": None,
             "circular_debt_haircut_per_share": None,
@@ -285,6 +298,8 @@ def extract_composite_contract(
         "fiscal_year_used": fy_used,
         "latest_filing_fiscal_year": latest_filing_fy,
         "basis": params.get("basis"),
+        "base_period": params.get("base_period") or (f"FY{fy_used}" if fy_used else None),
+        "has_ttm": bool(params.get("has_ttm", False)),
         "current_price": round(price, 2) if price is not None else None,
         "unadjusted_fair_value": unadj_fv,
         "circular_debt_haircut_per_share": cd_haircut_ps,

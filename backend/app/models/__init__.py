@@ -76,9 +76,11 @@ class FinancialStatement(Base):
     id = Column(Integer, primary_key=True, index=True)
     company_id = Column(Integer, ForeignKey("companies.id"), nullable=False)
     fiscal_year = Column(Integer, index=True, nullable=False)
-    period_type = Column(String(10), default="FY", nullable=False)  # FY, Q1, Q2, Q3, TTM
+    period_type = Column(String(10), default="FY", nullable=False)  # FY, ANNUAL, Q1, H1, 9M, Q4
+    is_cumulative_ytd = Column(Boolean, default=False, nullable=False)
     period_end_date = Column(Date, nullable=False)
     filing_date = Column(Date, nullable=False)  # Anti-lookahead gate: filing_date >= period_end_date
+    publication_date = Column(Date, nullable=True)  # Point-in-time public release date
     statement_type = Column(String(10), nullable=False)  # BS, PL, CF
     basis = Column(String(20), default="CONSOLIDATED", nullable=False)  # CONSOLIDATED, UNCONSOLIDATED
     currency = Column(String(10), default="PKR")

@@ -46,6 +46,7 @@ def _load_statement_and_items(
             FinancialStatement.fiscal_year == fiscal_year,
             FinancialStatement.basis == basis,
             FinancialStatement.statement_type == statement_type,
+            FinancialStatement.period_type.in_(("FY", "ANNUAL")),
         )
         .first()
     )
@@ -421,11 +422,19 @@ def test_system_wide_invariant_1_zero_silent_corruptions(ticker: str):
                     pbt = float(pbt_it.normalized_value_pkr)
                     tax = float(tax_it.normalized_value_pkr)
                     pat = float(pat_it.normalized_value_pkr) if pat_it else None
+                    eff_pbt = pbt
+                    levy_it = items.get("levy_final_tax")
+                    if (
+                        "profit_before_levy_and_tax" not in items
+                        and levy_it is not None
+                        and levy_it.normalized_value_pkr < 0
+                    ):
+                        eff_pbt = pbt + float(levy_it.normalized_value_pkr)
                     # Positive taxation when PBT > 0 is ONLY allowed for genuine IAS 12 deferred tax credits (PAT = PBT + tax > PBT)
-                    assert pat is not None and pat > pbt, (
-                        f"{ticker} FY{st.fiscal_year} {st.basis} positive income_tax={tax} when PBT={pbt}, PAT={pat}"
+                    assert pat is not None and pat > eff_pbt, (
+                        f"{ticker} FY{st.fiscal_year} {st.basis} positive income_tax={tax} when PBT={eff_pbt}, PAT={pat}"
                     )
-                    assert abs((pbt + tax) - pat) / max(1.0, abs(pbt)) <= 0.005, (
+                    assert abs((eff_pbt + tax) - pat) / max(1.0, abs(eff_pbt)) <= 0.005, (
                         f"{ticker} FY{st.fiscal_year} {st.basis} unreconciled positive tax credit"
                     )
     finally:
@@ -434,24 +443,40 @@ def test_system_wide_invariant_1_zero_silent_corruptions(ticker: str):
 
 @pytest.mark.parametrize("ticker", ALL_DB_TICKERS)
 def test_system_wide_invariant_2_zero_intra_filing_scale_clashes(ticker: str):
-    """Invariant 2: Where BS, PL, and CF are all VERIFIED for (ticker, fy, basis), all share exact reporting_scale."""
+    """Invariant 2: Where BS, PL, and CF are all VERIFIED for (ticker, fy, basis), all share exact reporting_scale (or legacy 1.0x rows are quarantined)."""
     db = SessionLocal()
     try:
+        comp = db.query(Company).filter(Company.ticker == ticker).first()
+        assert comp is not None
+        _, _, gate_meta = get_verified_company_history_with_meta(
+            db, comp.id, market_cap_pkr=comp.market_cap_pkr
+        )
+        quarantined_reasons = {
+            (b["fiscal_year"], b["basis"], b["statement_type"]): b.get("reason")
+            for b in gate_meta.get("scale_anomaly_blocked", [])
+        }
         stmts = (
             db.query(FinancialStatement)
             .join(Company, Company.id == FinancialStatement.company_id)
             .filter(Company.ticker == ticker, FinancialStatement.validation_status == "VERIFIED")
             .all()
         )
-        grouped: Dict[Tuple[int, str], Dict[str, float]] = defaultdict(dict)
+        grouped: Dict[Tuple[int, str, str], Dict[str, float]] = defaultdict(dict)
         for st in stmts:
-            grouped[(st.fiscal_year, st.basis)][st.statement_type] = float(st.reporting_scale)
+            ptype = st.period_type or "FY"
+            key = (st.fiscal_year, st.basis, st.statement_type)
+            if ptype in ("FY", "ANNUAL") and key in quarantined_reasons:
+                assert quarantined_reasons[key] in ("STATEMENT_SCALE_ANOMALY", "CF_SCALE_ANOMALY"), (
+                    f"{ticker} FY{st.fiscal_year} quarantined statement had unexpected reason {quarantined_reasons[key]}"
+                )
+                continue
+            grouped[(st.fiscal_year, ptype, st.basis)][st.statement_type] = float(st.reporting_scale)
 
-        for (fy, basis), scales in grouped.items():
+        for (fy, ptype, basis), scales in grouped.items():
             if {"BS", "PL", "CF"}.issubset(scales.keys()):
                 unique_scales = {scales["BS"], scales["PL"], scales["CF"]}
                 assert len(unique_scales) == 1, (
-                    f"{ticker} FY{fy} {basis} intra-filing scale clash: {scales}"
+                    f"{ticker} {ptype} FY{fy} {basis} intra-filing scale clash: {scales}"
                 )
     finally:
         db.close()
@@ -522,7 +547,24 @@ def test_system_wide_invariant_3_hard_valuation_gate():
             .filter(ValuationRun.model_type == "COMPOSITE", ValuationRun.scenario == "BASE", ValuationRun.classification == "Insufficient Verified Data")
             .all()
         )
-        assert len(blocked) >= 6
+        expected_blocked = []
+        for comp in live.query(Company).all():
+            ann = (
+                live.query(FinancialStatement)
+                .filter(
+                    FinancialStatement.company_id == comp.id,
+                    FinancialStatement.period_type.in_(("FY", "ANNUAL")),
+                    FinancialStatement.validation_status == "VERIFIED",
+                )
+                .all()
+            )
+            by_yr: Dict[Tuple[int, str], set] = defaultdict(set)
+            for s in ann:
+                by_yr[(s.fiscal_year, s.basis)].add(s.statement_type)
+            if not any({"BS", "PL"}.issubset(st_types) for st_types in by_yr.values()):
+                expected_blocked.append(comp.ticker)
+
+        assert {t for t, _ in blocked} == set(expected_blocked)
         for t, vr in blocked:
             params = json.loads(vr.parameters_json)
             assert vr.is_applicable is False, f"{t} should not be applicable"

@@ -2,12 +2,14 @@
 
 import datetime as dt
 
-from backend.app.services.ml.ml_pipeline import purged_walk_forward_splits
+from backend.app.services.ml.ml_pipeline import build_point_in_time_panel, purged_walk_forward_splits
 from backend.app.services.quant.quant_scorer import _percentile_ranks
 from backend.app.services.ratios.fundamental_engine import (
     compute_all_forensic_scores,
     compute_cagr,
+    compute_company_ttm_snapshot,
     compute_company_year_metrics,
+    compute_ttm_flow_and_ratios,
     compute_yoy_growth,
     evaluate_kmi30_compliance,
 )
@@ -188,3 +190,296 @@ def test_purged_walk_forward_splits_enforce_embargo_gap():
         min_test = min(test_ds)
         gap_days = (min_test - max_train).days
         assert gap_days >= purge_days, f"Lookahead gap violation: {gap_days} < {purge_days}"
+
+
+def test_phase7_ttm_exact_arithmetic_and_scope_guard():
+    """Phase 7: TTM = FY(t) + YTD(t+1) - YTD(t), matching scope & point-in-time publication_date."""
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import sessionmaker
+
+    from backend.app.db.session import Base
+    from backend.app.models.company import Company, MarketObservation, Sector
+    from backend.app.models.financial_statement import FinancialLineItem, FinancialStatement
+
+    ttm = compute_ttm_flow_and_ratios(
+        fy_facts={
+            "turnover_net": 100e9,
+            "operating_profit_ebit": 25e9,
+            "depreciation_amortisation": 4e9,
+            "profit_after_tax": 16e9,
+            "eps_basic": 16.0,
+            "net_cash_cfo": 22e9,
+            "capex": -6e9,
+        },
+        ytd_cur_facts={
+            "turnover_net": 90e9,
+            "operating_profit_ebit": 24e9,
+            "depreciation_amortisation": 3.5e9,
+            "profit_after_tax": 15e9,
+            "eps_basic": 15.0,
+            "net_cash_cfo": 20e9,
+            "capex": -5e9,
+        },
+        ytd_pri_facts={
+            "turnover_net": 70e9,
+            "operating_profit_ebit": 18e9,
+            "depreciation_amortisation": 3.0e9,
+            "profit_after_tax": 11e9,
+            "eps_basic": 11.0,
+            "net_cash_cfo": 15e9,
+            "capex": -4e9,
+        },
+        latest_bs_facts={
+            "total_assets": 200e9,
+            "total_equity": 100e9,
+            "total_liabilities": 100e9,
+            "cash_and_equivalents": 15e9,
+            "long_term_borrowings": 25e9,
+            "trade_debts": 24e9,
+        },
+        prev_bs_facts={"total_equity": 90e9},
+        shares_outstanding=1e9,
+        market_price_pkr=100.0,
+        sector_code="CEMENT",
+        base_period_label="TTM (9M FY2026)",
+    )
+    assert ttm["has_ttm"] is True
+    assert abs(ttm["ttm_revenue_pkr"] - 120e9) < 1e-3
+    assert abs(ttm["ttm_pat_pkr"] - 20e9) < 1e-3
+    assert abs(ttm["ttm_eps"] - 20.0) < 1e-4
+    assert abs(ttm["ttm_fcf_pkr"] - 20e9) < 1e-3
+    assert abs(ttm["ttm_pe"] - 5.0) < 1e-4
+    assert abs(ttm["ttm_roe"] - (20e9 / 95e9)) < 1e-5
+    assert abs(ttm["latest_equity_pkr"] - 100e9) < 1e-3
+    assert abs(ttm["dso_days"] - ((24e9 / 120e9) * 365.0)) < 1e-2
+
+    engine = create_engine("sqlite:///:memory:")
+    Base.metadata.create_all(engine)
+    Session = sessionmaker(bind=engine)
+    db = Session()
+    try:
+        sec = Sector(code="CEMENT", name="Cement")
+        db.add(sec)
+        db.flush()
+        comp = Company(
+            ticker="TTMC",
+            name="TTM Co",
+            sector_id=sec.id,
+            sector_name="Cement",
+            shares_outstanding=1e9,
+            latest_price_pkr=100.0,
+            market_cap_pkr=100e9,
+        )
+        db.add(comp)
+        db.flush()
+
+        def _add_stmt(fy, ptype, basis, stype, ped, pub, items, cum=False):
+            st = FinancialStatement(
+                company_id=comp.id,
+                fiscal_year=fy,
+                period_type=ptype,
+                is_cumulative_ytd=cum,
+                period_end_date=ped,
+                filing_date=pub,
+                publication_date=pub,
+                statement_type=stype,
+                basis=basis,
+                reporting_scale=1000.0,
+                source_doc_sha256="a" * 64,
+                source_file_name=f"{ptype}_{fy}_{basis}.pdf",
+                validation_status="VERIFIED",
+            )
+            db.add(st)
+            db.flush()
+            for code, val in items.items():
+                db.add(
+                    FinancialLineItem(
+                        statement_id=st.id,
+                        concept_code=code,
+                        raw_label=code,
+                        reported_value=val / 1000.0,
+                        normalized_value_pkr=val,
+                        is_comparative=False,
+                    )
+                )
+
+        # Consolidated FY2025 BS + PL
+        _add_stmt(
+            2025, "FY", "CONSOLIDATED", "BS",
+            dt.date(2025, 6, 30), dt.date(2025, 9, 20),
+            {"total_assets": 200e9, "total_equity": 100e9, "total_liabilities": 100e9},
+        )
+        _add_stmt(
+            2025, "FY", "CONSOLIDATED", "PL",
+            dt.date(2025, 6, 30), dt.date(2025, 9, 20),
+            {"turnover_net": 100e9, "profit_after_tax": 16e9, "eps_basic": 16.0},
+        )
+        # Mismatched UNCONSOLIDATED 9M filings must NOT mix with CONSOLIDATED FY2025
+        _add_stmt(
+            2025, "9M", "UNCONSOLIDATED", "PL",
+            dt.date(2025, 3, 31), dt.date(2025, 4, 25),
+            {"turnover_net": 70e9, "profit_after_tax": 11e9}, cum=True,
+        )
+        _add_stmt(
+            2026, "9M", "UNCONSOLIDATED", "PL",
+            dt.date(2026, 3, 31), dt.date(2026, 4, 25),
+            {"turnover_net": 90e9, "profit_after_tax": 15e9}, cum=True,
+        )
+        db.commit()
+
+        snap_mismatch = compute_company_ttm_snapshot(db, comp, "CEMENT", preferred_basis="CONSOLIDATED")
+        assert snap_mismatch["has_ttm"] is False
+        assert snap_mismatch["base_period"] == "FY2025"
+
+        # Add matching CONSOLIDATED 9M filings with publication_date=2026-04-25
+        _add_stmt(
+            2025, "9M", "CONSOLIDATED", "PL",
+            dt.date(2025, 3, 31), dt.date(2025, 4, 25),
+            {"turnover_net": 70e9, "profit_after_tax": 11e9, "eps_basic": 11.0}, cum=True,
+        )
+        _add_stmt(
+            2026, "9M", "CONSOLIDATED", "PL",
+            dt.date(2026, 3, 31), dt.date(2026, 4, 25),
+            {"turnover_net": 90e9, "profit_after_tax": 15e9, "eps_basic": 15.0}, cum=True,
+        )
+        db.commit()
+
+        # Before publication_date -> hidden
+        snap_before = compute_company_ttm_snapshot(
+            db, comp, "CEMENT", preferred_basis="CONSOLIDATED", as_of_date=dt.date(2026, 4, 15)
+        )
+        assert snap_before["has_ttm"] is False
+
+        # On/after publication_date -> TTM active
+        snap_after = compute_company_ttm_snapshot(
+            db, comp, "CEMENT", preferred_basis="CONSOLIDATED", as_of_date=dt.date(2026, 5, 1)
+        )
+        assert snap_after["has_ttm"] is True
+        assert snap_after["base_period"] == "TTM (9M FY2026)"
+        assert abs(snap_after["ttm_revenue_pkr"] - 120e9) < 1e-3
+    finally:
+        db.close()
+
+
+def test_phase7_ml_panel_zero_lookahead_leakage():
+    """Phase 7: Verify build_point_in_time_panel never leaks filings before publication_date."""
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import sessionmaker
+
+    from backend.app.db.session import Base
+    from backend.app.models.company import Company, MarketObservation, Sector
+    from backend.app.models.financial_statement import FinancialLineItem, FinancialStatement
+
+    engine = create_engine("sqlite:///:memory:")
+    Base.metadata.create_all(engine)
+    Session = sessionmaker(bind=engine)
+    db = Session()
+    try:
+        sec = Sector(code="CEMENT", name="Cement")
+        db.add(sec)
+        db.flush()
+        c1 = Company(
+            ticker="LEAKA", name="Leak Test A", sector_id=sec.id, sector_name="Cement",
+            shares_outstanding=1e9, latest_price_pkr=120.0, market_cap_pkr=120e9,
+        )
+        c2 = Company(
+            ticker="LEAKB", name="Leak Test B", sector_id=sec.id, sector_name="Cement",
+            shares_outstanding=1e9, latest_price_pkr=80.0, market_cap_pkr=80e9,
+        )
+        db.add_all([c1, c2])
+        db.flush()
+
+        # Business-day prices from 2024-01-01 through 2026-06-30 (~650 obs > 150 + 63 fwd days)
+        cur_d = dt.date(2024, 1, 1)
+        end_d = dt.date(2026, 6, 30)
+        obs = []
+        idx = 0
+        while cur_d <= end_d:
+            if cur_d.weekday() < 5:
+                px_a = 100.0 + idx * 0.05
+                px_b = 80.0 + idx * 0.02
+                obs.append(MarketObservation(
+                    company_id=c1.id, observation_date=cur_d,
+                    close_price_pkr=px_a, adjusted_close_pkr=px_a,
+                    shares_outstanding=1e9, market_cap_pkr=px_a * 1e9,
+                ))
+                obs.append(MarketObservation(
+                    company_id=c2.id, observation_date=cur_d,
+                    close_price_pkr=px_b, adjusted_close_pkr=px_b,
+                    shares_outstanding=1e9, market_cap_pkr=px_b * 1e9,
+                ))
+                idx += 1
+            cur_d += dt.timedelta(days=1)
+        db.bulk_save_objects(obs)
+        db.flush()
+
+        def _seed_stmt(comp_id, fy, ptype, stype, ped, pub, items, cum=False):
+            st = FinancialStatement(
+                company_id=comp_id, fiscal_year=fy, period_type=ptype, is_cumulative_ytd=cum,
+                period_end_date=ped, filing_date=pub, publication_date=pub,
+                statement_type=stype, basis="CONSOLIDATED", reporting_scale=1000.0,
+                source_doc_sha256="b" * 64, source_file_name=f"{comp_id}_{ptype}_{fy}.pdf",
+                validation_status="VERIFIED",
+            )
+            db.add(st)
+            db.flush()
+            for code, val in items.items():
+                db.add(FinancialLineItem(
+                    statement_id=st.id, concept_code=code, raw_label=code,
+                    reported_value=val / 1000.0, normalized_value_pkr=val, is_comparative=False,
+                ))
+
+        for comp in (c1, c2):
+            _seed_stmt(comp.id, 2024, "FY", "BS", dt.date(2024, 6, 30), dt.date(2024, 9, 25),
+                       {"total_assets": 200e9, "total_equity": 100e9, "total_liabilities": 100e9})
+            _seed_stmt(comp.id, 2024, "FY", "PL", dt.date(2024, 6, 30), dt.date(2024, 9, 25),
+                       {"turnover_net": 100e9, "operating_profit_ebit": 20e9, "profit_after_tax": 12e9, "eps_basic": 12.0})
+            _seed_stmt(comp.id, 2025, "FY", "BS", dt.date(2025, 6, 30), dt.date(2025, 9, 25),
+                       {"total_assets": 210e9, "total_equity": 105e9, "total_liabilities": 105e9})
+            _seed_stmt(comp.id, 2025, "FY", "PL", dt.date(2025, 6, 30), dt.date(2025, 9, 25),
+                       {"turnover_net": 100e9, "operating_profit_ebit": 20e9, "profit_after_tax": 12e9, "eps_basic": 12.0})
+            _seed_stmt(comp.id, 2025, "9M", "PL", dt.date(2025, 3, 31), dt.date(2025, 4, 25),
+                       {"turnover_net": 75e9, "operating_profit_ebit": 15e9, "profit_after_tax": 9e9, "eps_basic": 9.0}, cum=True)
+
+        # Massive Q3/9M 2026 revenue jump (75B -> 150B, +100% YoY) for LEAKA only,
+        # with period_end_date=2025-09-30 and publication_date=2025-10-30
+        _seed_stmt(c1.id, 2026, "9M", "PL", dt.date(2025, 9, 30), dt.date(2025, 10, 30),
+                   {"turnover_net": 150e9, "operating_profit_ebit": 35e9, "profit_after_tax": 22e9, "eps_basic": 22.0}, cum=True)
+        db.commit()
+
+        panel = build_point_in_time_panel(db)
+        a_rows = panel[panel["ticker"] == "LEAKA"].copy()
+        assert len(a_rows) >= 3
+
+        pre_pub = a_rows[a_rows["signal_date"] < dt.date(2025, 10, 30)]
+        post_pub = a_rows[a_rows["signal_date"] >= dt.date(2025, 10, 30)]
+        assert len(pre_pub) >= 1 and len(post_pub) >= 1
+
+        # Before 2025-10-30, the +100% 9M jump must NOT appear (NaN or 0, never ~1.0)
+        pre_vals = pre_pub["qtr_revenue_growth_yoy"].dropna()
+        assert all(abs(v - 1.0) > 0.25 for v in pre_vals), f"Look-ahead leak before pub date: {pre_vals.tolist()}"
+
+        # On/after 2025-10-30, the +100% 9M YoY revenue growth MUST appear
+        post_vals = post_pub["qtr_revenue_growth_yoy"].dropna().tolist()
+        assert any(abs(v - 1.0) < 1e-4 for v in post_vals), f"Expected +1.0 qtr_revenue_growth_yoy after pub date, got {post_vals}"
+    finally:
+        db.close()
+
+
+def test_quant_factor_weights_psx_calibrated_and_synced():
+    from backend.app.services.quant.quant_scorer import FACTOR_WEIGHTS as SCORER_WEIGHTS
+    from backend.app.api.routers.market_universe import FACTOR_WEIGHTS as ROUTER_WEIGHTS
+
+    expected = {
+        "cash_flow_score": 0.20,
+        "growth_score": 0.20,
+        "value_score": 0.16,
+        "quality_score": 0.14,
+        "momentum_score": 0.10,
+        "balance_sheet_score": 0.07,
+        "dividend_score": 0.07,
+        "low_volatility_score": 0.06,
+    }
+    assert SCORER_WEIGHTS == expected
+    assert ROUTER_WEIGHTS == expected
+    assert abs(sum(SCORER_WEIGHTS.values()) - 1.0) < 1e-9
