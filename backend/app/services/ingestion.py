@@ -439,10 +439,8 @@ def build_universe_and_manifests(refresh_psx: bool = False) -> Dict[str, Any]:
 
     db.commit()
 
-    # 4. Scan PDFs in C:/FYP2/Reports and generate manifests
+    # 4. Scan PDFs in Reports/ and generate unified manifest
     report_inventory: List[Dict[str, Any]] = []
-    sha256_manifest: List[Dict[str, Any]] = []
-    report_sources: List[Dict[str, Any]] = []
 
     folders = [d for d in sorted(os.listdir(reports_root)) if (reports_root / d).is_dir()]
     total_pages = 0
@@ -481,51 +479,28 @@ def build_universe_and_manifests(refresh_psx: bool = False) -> Dict[str, Any]:
                 "pdf_type": pdf_type,
                 "text_page_ratio": cls_info["text_page_ratio"],
                 "size_mb": file_size_mb,
+                "file_size_bytes": file_size_bytes,
                 "sha256": sha256_hash,
                 "status": "VALIDATED_PRIMARY_SOURCE",
-            })
-
-            sha256_manifest.append({
-                "sha256": sha256_hash,
-                "file_name": fname,
-                "ticker": ticker,
-                "fiscal_year": fiscal_year,
-                "file_size_bytes": file_size_bytes,
+                "source_type": "PRIMARY_ANNUAL_REPORT_PDF",
+                "origin_label": "Official PSX / Company Investor Relations Disclosures",
+                "verification_status": "AUTHENTICATED",
                 "registered_at_utc": datetime.now(timezone.utc).isoformat(),
             })
 
-            report_sources.append({
-                "ticker": ticker,
-                "fiscal_year": fiscal_year,
-                "file_name": fname,
-                "source_type": "PRIMARY_ANNUAL_REPORT_PDF",
-                "origin_label": "Official PSX / Company Investor Relations Disclosures",
-                "pdf_type": pdf_type,
-                "sha256": sha256_hash,
-                "verification_status": "AUTHENTICATED",
-            })
-
-    # Write CSV manifests
-    with open(manifest_dir / "report_inventory.csv", "w", newline="", encoding="utf-8") as f:
+    # Write unified canonical CSV manifest
+    with open(manifest_dir / "report_manifest.csv", "w", newline="", encoding="utf-8") as f:
         writer = csv.DictWriter(
             f,
-            fieldnames=["ticker", "folder_name", "file_name", "fiscal_year", "page_count", "pdf_type", "text_page_ratio", "size_mb", "sha256", "status"],
+            fieldnames=[
+                "ticker", "folder_name", "file_name", "fiscal_year",
+                "page_count", "pdf_type", "text_page_ratio", "size_mb", "file_size_bytes",
+                "sha256", "status", "source_type", "origin_label", "verification_status",
+                "registered_at_utc",
+            ],
         )
         writer.writeheader()
         writer.writerows(report_inventory)
-
-    with open(manifest_dir / "sha256_manifest.csv", "w", newline="", encoding="utf-8") as f:
-        writer = csv.DictWriter(f, fieldnames=["sha256", "file_name", "ticker", "fiscal_year", "file_size_bytes", "registered_at_utc"])
-        writer.writeheader()
-        writer.writerows(sha256_manifest)
-
-    with open(manifest_dir / "report_sources.csv", "w", newline="", encoding="utf-8") as f:
-        writer = csv.DictWriter(
-            f,
-            fieldnames=["ticker", "fiscal_year", "file_name", "source_type", "origin_label", "pdf_type", "sha256", "verification_status"],
-        )
-        writer.writeheader()
-        writer.writerows(report_sources)
 
     # Record ingestion log for universe + manifest registration
     db.add(
