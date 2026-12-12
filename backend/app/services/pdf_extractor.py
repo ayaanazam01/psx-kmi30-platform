@@ -1910,7 +1910,8 @@ class PDFExtractor:
         self.sha256 = sha256_file(pdf_path)
         self.filename = Path(pdf_path).name
         self.source_fiscal_year = extract_fy_from_filename(self.filename)
-        self.ocr_cache_dir = ocr_cache_dir or (Path(__file__).resolve().parents[4] / "data/extracted/ocr")
+        from backend.app.core import ROOT_DIR
+        self.ocr_cache_dir = ocr_cache_dir or (ROOT_DIR / "data/extracted/ocr")
         self.save_artifacts = save_artifacts
         self.is_interim = (
             is_interim

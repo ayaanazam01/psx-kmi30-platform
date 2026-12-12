@@ -1,6 +1,6 @@
 """Tests for Phase 2 financial parsing, scale detection, typographic repair proofs, and sector-aware invariants."""
 
-from backend.app.services.ocr.pdf_extractor import (
+from backend.app.services.pdf_extractor import (
     ExtractedLineItem,
     ExtractedStatement,
     _map_label,
@@ -13,7 +13,7 @@ from backend.app.services.ocr.pdf_extractor import (
     parse_number_with_audit,
     validate_statement_items,
 )
-from backend.app.services.ocr.ingestion_pipeline import _candidate_rank
+from backend.app.services.ingestion import _candidate_rank
 
 
 def test_parse_number_accounting_formats():

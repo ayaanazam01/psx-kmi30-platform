@@ -6,9 +6,7 @@ import os, sys
 # Add project root to sys.path
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..")))
 
-from backend.app.core.config import settings
-from backend.app.db.session import Base
-import backend.app.models  # load models
+from backend.app.core import Base, settings  # loads all 14 ORM models
 
 config = context.config
 

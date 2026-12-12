@@ -926,15 +926,16 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from sqlalchemy.orm import Session
 
-from backend.app.db.session import SessionLocal
-from backend.app.models.company import Company, Sector
-from backend.app.models.financial_statement import FinancialLineItem, FinancialStatement
-from backend.app.models.fundamental_metric import FundamentalMetric
-from backend.app.models.market_data import CorporateAction
-from backend.app.models.shariah import ShariahScreening
+from backend.app.core import SessionLocal
+from backend.app.core import Company, Sector
+from backend.app.core import FinancialLineItem, FinancialStatement
+from backend.app.core import FundamentalMetric
+from backend.app.core import CorporateAction
+from backend.app.core import ShariahScreening
 
 logger = logging.getLogger(__name__)
-PROCESSED_DIR = Path(__file__).resolve().parents[4] / "data/processed"
+from backend.app.core import ROOT_DIR
+PROCESSED_DIR = ROOT_DIR / "data/processed"
 
 
 def _build_facts_by_year_and_basis(
@@ -1405,7 +1406,7 @@ def compute_company_ttm_snapshot(
     FY(t), YTD(t+1), and matching YTD(t) all exist with validation_status == 'VERIFIED'.
     Falls back cleanly to latest verified annual period when TTM inputs are incomplete.
     """
-    from backend.app.models.financial_statement import FinancialLineItem, FinancialStatement
+    from backend.app.core import FinancialLineItem, FinancialStatement
 
     price = market_price_pkr if market_price_pkr is not None else company.latest_price_pkr
     shares = company.shares_outstanding

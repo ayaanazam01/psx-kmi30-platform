@@ -18,14 +18,14 @@ from typing import TYPE_CHECKING, Any, Dict, List, Optional
 if TYPE_CHECKING:
     import pandas as pd
 
-from backend.app.core.config import settings
-from backend.app.db.session import SessionLocal
-from backend.app.models.company import Company
-from backend.app.models.market_data import CorporateAction, MarketObservation
+from backend.app.core import settings
+from backend.app.core import SessionLocal
+from backend.app.core import Company
+from backend.app.core import CorporateAction, MarketObservation
 
 logger = logging.getLogger(__name__)
 
-_ROOT_DIR = Path(__file__).resolve().parents[4]
+from backend.app.core import ROOT_DIR as _ROOT_DIR
 BENCHMARKS_PATH = _ROOT_DIR / "data/raw/metadata/psx_portal_financial_benchmarks.json"
 MARKET_SUMMARY_PATH = _ROOT_DIR / "data/processed/market_summary.json"
 MACRO_RATES_PATH = _ROOT_DIR / "data/raw/market/macro_rates.json"

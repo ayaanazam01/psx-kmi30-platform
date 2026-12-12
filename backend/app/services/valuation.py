@@ -32,15 +32,15 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from sqlalchemy.orm import Session
 
-from backend.app.core.config import settings
-from backend.app.db.session import SessionLocal
-from backend.app.models.company import Company, Sector
-from backend.app.models.financial_statement import FinancialLineItem, FinancialStatement
-from backend.app.models.fundamental_metric import FundamentalMetric
-from backend.app.models.market_data import CorporateAction
-from backend.app.models.valuation import ValuationRun
-from backend.app.services.market_data.price_fetcher import load_macro_rates
-from backend.app.services.ratios.fundamental_engine import compute_company_ttm_snapshot
+from backend.app.core import settings
+from backend.app.core import SessionLocal
+from backend.app.core import Company, Sector
+from backend.app.core import FinancialLineItem, FinancialStatement
+from backend.app.core import FundamentalMetric
+from backend.app.core import CorporateAction
+from backend.app.core import ValuationRun
+from backend.app.services.market_data import load_macro_rates
+from backend.app.services.fundamentals import compute_company_ttm_snapshot
 
 logger = logging.getLogger(__name__)
 
@@ -126,7 +126,7 @@ def default_wacc_from_settings(
         sector_code=sector_code,
     )
 
-_ROOT_DIR = Path(__file__).resolve().parents[4]
+from backend.app.core import ROOT_DIR as _ROOT_DIR
 METHODOLOGY_VERSION = "v2.1.0"
 MARKET_SUMMARY_PATH = _ROOT_DIR / "data/processed/market_summary.json"
 VALUATION_SUMMARY_PATH = _ROOT_DIR / "data/processed/valuation_summary.json"

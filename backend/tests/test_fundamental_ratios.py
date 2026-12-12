@@ -2,9 +2,9 @@
 
 import datetime as dt
 
-from backend.app.services.ml.ml_pipeline import build_point_in_time_panel, purged_walk_forward_splits
-from backend.app.services.quant.quant_scorer import _percentile_ranks
-from backend.app.services.ratios.fundamental_engine import (
+from backend.app.services.ml_pipeline import build_point_in_time_panel, purged_walk_forward_splits
+from backend.app.services.quant_research import _percentile_ranks
+from backend.app.services.fundamentals import (
     compute_all_forensic_scores,
     compute_cagr,
     compute_company_ttm_snapshot,
@@ -197,9 +197,9 @@ def test_phase7_ttm_exact_arithmetic_and_scope_guard():
     from sqlalchemy import create_engine
     from sqlalchemy.orm import sessionmaker
 
-    from backend.app.db.session import Base
-    from backend.app.models.company import Company, MarketObservation, Sector
-    from backend.app.models.financial_statement import FinancialLineItem, FinancialStatement
+    from backend.app.core import Base
+    from backend.app.core import Company, MarketObservation, Sector
+    from backend.app.core import FinancialLineItem, FinancialStatement
 
     ttm = compute_ttm_flow_and_ratios(
         fy_facts={
@@ -366,9 +366,9 @@ def test_phase7_ml_panel_zero_lookahead_leakage():
     from sqlalchemy import create_engine
     from sqlalchemy.orm import sessionmaker
 
-    from backend.app.db.session import Base
-    from backend.app.models.company import Company, MarketObservation, Sector
-    from backend.app.models.financial_statement import FinancialLineItem, FinancialStatement
+    from backend.app.core import Base
+    from backend.app.core import Company, MarketObservation, Sector
+    from backend.app.core import FinancialLineItem, FinancialStatement
 
     engine = create_engine("sqlite:///:memory:")
     Base.metadata.create_all(engine)
@@ -467,8 +467,8 @@ def test_phase7_ml_panel_zero_lookahead_leakage():
 
 
 def test_quant_factor_weights_psx_calibrated_and_synced():
-    from backend.app.services.quant.quant_scorer import FACTOR_WEIGHTS as SCORER_WEIGHTS
-    from backend.app.api.routers.market_universe import FACTOR_WEIGHTS as ROUTER_WEIGHTS
+    from backend.app.services.quant_research import FACTOR_WEIGHTS as SCORER_WEIGHTS
+    from backend.app.api.market_and_research import FACTOR_WEIGHTS as ROUTER_WEIGHTS
 
     expected = {
         "cash_flow_score": 0.20,

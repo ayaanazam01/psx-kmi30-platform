@@ -32,37 +32,37 @@ logger = logging.getLogger("psx_pipeline")
 def run_all(skip_ingestion: bool = False, skip_market: bool = False) -> None:
     if not skip_ingestion:
         logger.info("=== Phase 1: Universe & Report Manifest ===")
-        from backend.app.services.ingestion.build_universe_and_manifest import build_all as run_phase1
+        from backend.app.services.ingestion import build_universe_and_manifests as run_phase1
         run_phase1()
 
         logger.info("=== Phase 2: PDF Extraction & Statement Validation ===")
-        from backend.app.services.ocr.ingestion_pipeline import run_ingestion_pipeline
+        from backend.app.services.ingestion import run_ingestion_pipeline
         run_ingestion_pipeline(enable_ocr_fallback=True)
 
     if not skip_market:
         logger.info("=== Phase 4: Macro Rates, Market Prices, Corporate Actions & Beta ===")
-        from backend.app.services.market_data.price_fetcher import persist_macro_rates, run_market_data_fetch
+        from backend.app.services.market_data import persist_macro_rates, run_market_data_fetch
         persist_macro_rates()
         run_market_data_fetch(years=5)
 
     logger.info("=== Phase 3: Fundamental Ratios, Forensics & KMI-30 Shariah Screening ===")
-    from backend.app.services.ratios.fundamental_engine import run_fundamentals_persistence
+    from backend.app.services.fundamentals import run_fundamentals_persistence
     run_fundamentals_persistence()
 
     logger.info("=== Phase 5: Sector-Specific Equity Valuation Engine ===")
-    from backend.app.services.valuation.valuation_engine import run_valuation_pipeline
+    from backend.app.services.valuation import run_valuation_pipeline
     run_valuation_pipeline()
 
     logger.info("=== Phase 7: Multi-Factor Quantitative Ranking & Screening ===")
-    from backend.app.services.quant.quant_scorer import run_quant_scoring
+    from backend.app.services.quant_research import run_quant_scoring
     run_quant_scoring()
 
     logger.info("=== Phase 6: Sector Intelligence Summary ===")
-    from backend.app.services.sectors.research_engine import build_sector_intelligence
+    from backend.app.services.quant_research import build_sector_intelligence
     build_sector_intelligence()
 
     logger.info("=== Phase 8: Leak-Free ML Research Pipeline ===")
-    from backend.app.services.ml.ml_pipeline import run_ml_research_pipeline
+    from backend.app.services.ml_pipeline import run_ml_research_pipeline
     run_ml_research_pipeline()
 
     logger.info("=== ALL PIPELINE PHASES (1-8) COMPLETED CLEANLY ===")

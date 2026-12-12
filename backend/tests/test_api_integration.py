@@ -3,7 +3,7 @@
 from fastapi.testclient import TestClient
 
 from backend.app.main import app
-from backend.app.schemas.valuation import ValuationResponse
+from backend.app.core import ValuationResponse
 
 client = TestClient(app)
 

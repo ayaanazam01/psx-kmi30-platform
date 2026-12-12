@@ -4,13 +4,8 @@ from sqlalchemy.orm import Session
 from sqlalchemy import text
 from datetime import datetime, timezone
 
-from backend.app.core.config import settings
-from backend.app.db.session import get_db
-from backend.app.api.routers import (
-    fundamentals_valuation,
-    market_universe,
-    research_system,
-)
+from backend.app.core import Company, FinancialStatement, Sector, get_db, settings
+from backend.app.api import fundamentals_and_valuation, market_and_research
 
 app = FastAPI(
     title=settings.APP_NAME,
@@ -30,7 +25,7 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-for router_mod in (market_universe, fundamentals_valuation, research_system):
+for router_mod in (market_and_research, fundamentals_and_valuation):
     for sub_router in router_mod.routers:
         app.include_router(sub_router)
 
@@ -66,9 +61,6 @@ def health_check(db: Session = Depends(get_db)):
 @app.get("/api/v1/system/status", tags=["System"])
 def system_status(db: Session = Depends(get_db)):
     """Detailed system diagnostic status."""
-    from backend.app.models.company import Company, Sector
-    from backend.app.models.financial_statement import FinancialStatement
-
     companies_count = db.query(Company).count()
     sectors_count = db.query(Sector).count()
     statements_count = db.query(FinancialStatement).count()

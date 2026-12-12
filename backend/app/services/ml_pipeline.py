@@ -38,14 +38,14 @@ from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import StandardScaler
 from xgboost import XGBRegressor
 
-from backend.app.db.session import SessionLocal
-from backend.app.models.company import Company, Sector
-from backend.app.models.financial_statement import FinancialLineItem, FinancialStatement
-from backend.app.models.market_data import MarketObservation
-from backend.app.models.quant import MLExperimentRun
+from backend.app.core import SessionLocal
+from backend.app.core import Company, Sector
+from backend.app.core import FinancialLineItem, FinancialStatement
+from backend.app.core import MarketObservation
+from backend.app.core import MLExperimentRun
 
 logger = logging.getLogger(__name__)
-_ROOT_DIR = Path(__file__).resolve().parents[4]
+from backend.app.core import ROOT_DIR as _ROOT_DIR
 ML_RESULTS_PATH = _ROOT_DIR / "data/processed/ml_experiment_results.json"
 
 ROUND_TRIP_TX_COST = 0.0035  # 35 bps Pakistan equity brokerage + CDC/CGT/slippage proxy

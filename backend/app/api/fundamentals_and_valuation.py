@@ -10,9 +10,9 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
-from backend.app.core.config import settings
-from backend.app.db.session import get_db
-from backend.app.models import (
+from backend.app.core import settings
+from backend.app.core import get_db
+from backend.app.core import (
     Company,
     FinancialLineItem,
     FinancialStatement,
@@ -21,7 +21,7 @@ from backend.app.models import (
     ShariahScreening,
     ValuationRun,
 )
-from backend.app.schemas.valuation import (
+from backend.app.core import (
     ModelBreakdownItem,
     ModelStatus,
     ScenarioValuationItem,
@@ -30,8 +30,8 @@ from backend.app.schemas.valuation import (
     extract_composite_contract,
     parse_params_json,
 )
-from backend.app.services.sectors.research_engine import synthesize_company_research
-from backend.app.services.valuation.valuation_engine import (
+from backend.app.services.quant_research import synthesize_company_research
+from backend.app.services.valuation import (
     BANK_SECTOR_CODES,
     CIRCULAR_DEBT_SECTORS,
     DEFAULT_CIRCULAR_DEBT_LAMBDA,
