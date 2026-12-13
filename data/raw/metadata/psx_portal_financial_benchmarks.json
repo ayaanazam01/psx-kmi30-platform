@@ -1,18 +1,18 @@
 {
   "source": "Pakistan Stock Exchange Data Portal (https://dps.psx.com.pk)",
-  "retrieved_at_utc": "2026-11-15T06:06:26.604106+00:00",
+  "retrieved_at_utc": "2026-12-13T11:44:09.361986+00:00",
   "companies": {
     "AIRLINK": {
       "ticker": "AIRLINK",
-      "quote_close_pkr": 113.56,
-      "quote_date": "2026-11-13",
+      "quote_close_pkr": 108.98,
+      "quote_date": "2026-12-11",
       "psx_sector_text": null,
       "shares_outstanding": 395269231.0,
       "free_float_shares": 118580769.0,
       "free_float_pct": 30.0,
       "face_value_pkr": 10.0,
-      "market_cap_pkr": 44886773870.0,
-      "pe_ttm": 9.08,
+      "market_cap_pkr": 43076440790.0,
+      "pe_ttm": 8.72,
       "annual_summary": {
         "2026": {
           "Sales": 60083494.0,
@@ -58,19 +58,19 @@
         }
       },
       "source_url": "https://dps.psx.com.pk/company/AIRLINK",
-      "source_html_sha256": "93e4bcd9745ff8839f8e7b0d783f7095e8fe847cfeda2a4dc68334508eaebcde"
+      "source_html_sha256": "08584bb9c6e5e4290ccc6e07895c1d5bafff1bf207d48dced05c6e647ad434a3"
     },
     "ATRL": {
       "ticker": "ATRL",
-      "quote_close_pkr": 963.89,
-      "quote_date": "2026-11-13",
+      "quote_close_pkr": 874.34,
+      "quote_date": "2026-12-11",
       "psx_sector_text": null,
       "shares_outstanding": 106616250.0,
       "free_float_shares": 42646500.0,
       "free_float_pct": 40.0,
       "face_value_pkr": 10.0,
-      "market_cap_pkr": 102766337210.0,
-      "pe_ttm": 2.62,
+      "market_cap_pkr": 93218852030.0,
+      "pe_ttm": 2.37,
       "annual_summary": {
         "2026": {
           "Sales": 341588520.0,
@@ -120,19 +120,81 @@
         }
       },
       "source_url": "https://dps.psx.com.pk/company/ATRL",
-      "source_html_sha256": "0f58caeaaac65b2f0516f7de5c752fd4fbf4c2bd3b66ecf54888d6500529217e"
+      "source_html_sha256": "7ba3839e96425b932dac9fcf90c12a5151477f1f5db63903e5829b4fa7bee0d7"
+    },
+    "CNERGY": {
+      "ticker": "CNERGY",
+      "quote_close_pkr": 11.4,
+      "quote_date": "2026-12-11",
+      "psx_sector_text": null,
+      "shares_outstanding": 5493447571.0,
+      "free_float_shares": 1373361893.0,
+      "free_float_pct": 25.0,
+      "face_value_pkr": 10.0,
+      "market_cap_pkr": 62625302310.0,
+      "pe_ttm": 2.59,
+      "annual_summary": {
+        "2026": {
+          "Sales": 410210291.0,
+          "Profit after Taxation": 10754419.0,
+          "EPS": 1.96
+        },
+        "2025": {
+          "Sales": 296719736.0,
+          "Profit after Taxation": -2895421.0,
+          "EPS": -0.53
+        },
+        "2024": {
+          "Sales": 240626169.0,
+          "Profit after Taxation": 1008374.0,
+          "EPS": 0.18
+        },
+        "2023": {
+          "Sales": 193912162.0,
+          "Profit after Taxation": -12663279.0,
+          "EPS": -2.34
+        }
+      },
+      "ratio_summary": {
+        "2026": {
+          "Gross Profit Margin (%)": 4.93,
+          "Net Profit Margin (%)": 2.62,
+          "EPS Growth (%)": 469.81,
+          "PEG": 0.01
+        },
+        "2025": {
+          "Gross Profit Margin (%)": 1.68,
+          "Net Profit Margin (%)": -0.98,
+          "EPS Growth (%)": -394.44,
+          "PEG": 0.03
+        },
+        "2024": {
+          "Gross Profit Margin (%)": 5.17,
+          "Net Profit Margin (%)": 0.42,
+          "EPS Growth (%)": 107.69,
+          "PEG": 0.2
+        },
+        "2023": {
+          "Gross Profit Margin (%)": -5.03,
+          "Net Profit Margin (%)": -6.53,
+          "EPS Growth (%)": -362.92,
+          "PEG": 0.0
+        }
+      },
+      "source_url": "https://dps.psx.com.pk/company/CNERGY",
+      "source_html_sha256": "a9998cc8cc4a6f7f747b606d27c7e420140f2034390569eb2b69b7311f988cd6"
     },
     "CPHL": {
       "ticker": "CPHL",
-      "quote_close_pkr": 63.42,
-      "quote_date": "2026-11-13",
+      "quote_close_pkr": 59.63,
+      "quote_date": "2026-12-11",
       "psx_sector_text": null,
       "shares_outstanding": 228461200.0,
       "free_float_shares": 114230600.0,
       "free_float_pct": 50.0,
       "face_value_pkr": 10.0,
-      "market_cap_pkr": 14489009300.0,
-      "pe_ttm": 17.81,
+      "market_cap_pkr": 13623141360.0,
+      "pe_ttm": 16.75,
       "annual_summary": {
         "2026": {
           "Sales": 14004608.0,
@@ -182,19 +244,19 @@
         }
       },
       "source_url": "https://dps.psx.com.pk/company/CPHL",
-      "source_html_sha256": "e2aa4cf63609d74f1d1dedee236db582a9de22217903a994f9c86896b1a849f2"
+      "source_html_sha256": "71b752b97f884e8544e97f56c0a82ad370c7161c7cc8ff0abb2ed0009d8ba573"
     },
     "DGKC": {
       "ticker": "DGKC",
-      "quote_close_pkr": 204.07,
-      "quote_date": "2026-11-13",
+      "quote_close_pkr": 202.69,
+      "quote_date": "2026-12-11",
       "psx_sector_text": null,
       "shares_outstanding": 438119097.0,
       "free_float_shares": 219059559.0,
       "free_float_pct": 50.0,
       "face_value_pkr": 10.0,
-      "market_cap_pkr": 89406964120.0,
-      "pe_ttm": 7.72,
+      "market_cap_pkr": 88802359770.0,
+      "pe_ttm": 7.66,
       "annual_summary": {
         "2026": {
           "Sales": 79562656.0,
@@ -244,19 +306,19 @@
         }
       },
       "source_url": "https://dps.psx.com.pk/company/DGKC",
-      "source_html_sha256": "6b1c9b71824c7973130e9b2c68f701164b6c0c12b4127fb356eebebd332ba2ef"
+      "source_html_sha256": "09059673f550e60fc56b58cd018edd31d59ebcb1a7e543813c2fc753cda66616"
     },
     "EFERT": {
       "ticker": "EFERT",
-      "quote_close_pkr": 208.18,
-      "quote_date": "2026-11-13",
+      "quote_close_pkr": 217.4,
+      "quote_date": "2026-12-11",
       "psx_sector_text": null,
       "shares_outstanding": 1335299375.0,
       "free_float_shares": 600884719.0,
       "free_float_pct": 45.0,
       "face_value_pkr": 10.0,
-      "market_cap_pkr": 277982623890.0,
-      "pe_ttm": 11.3,
+      "market_cap_pkr": 290294084130.0,
+      "pe_ttm": 11.8,
       "annual_summary": {
         "2025": {
           "Sales": 193247740.0,
@@ -306,19 +368,19 @@
         }
       },
       "source_url": "https://dps.psx.com.pk/company/EFERT",
-      "source_html_sha256": "b98172e7ef8176dbcf3b12b62f5a068d4f4bdc6de625202e695465d482ce99f0"
+      "source_html_sha256": "0dc26a52936f3d04ddd3eda7ddca059f2cf93a437fb97c88d080057dbe793b3c"
     },
     "ENGROH": {
       "ticker": "ENGROH",
-      "quote_close_pkr": 277.45,
-      "quote_date": "2026-11-13",
+      "quote_close_pkr": 302.58,
+      "quote_date": "2026-12-11",
       "psx_sector_text": null,
       "shares_outstanding": 1204231994.0,
       "free_float_shares": 903173996.0,
       "free_float_pct": 75.0,
       "face_value_pkr": 10.0,
-      "market_cap_pkr": 334114166740.0,
-      "pe_ttm": 35.43,
+      "market_cap_pkr": 364376516740.0,
+      "pe_ttm": 38.64,
       "annual_summary": {
         "2025": {
           "Sales": null,
@@ -368,19 +430,81 @@
         }
       },
       "source_url": "https://dps.psx.com.pk/company/ENGROH",
-      "source_html_sha256": "86e1de001cbc4044f2edccd49c7e7a5b669b0629a392cd46feb8a7eb1e091386"
+      "source_html_sha256": "19439c90c79a54ace5bd12049b855138c9fbdef6c4f9a75ac840951909f332d0"
+    },
+    "FATIMA": {
+      "ticker": "FATIMA",
+      "quote_close_pkr": 150.0,
+      "quote_date": "2026-12-11",
+      "psx_sector_text": null,
+      "shares_outstanding": 2100000000.0,
+      "free_float_shares": 315000000.0,
+      "free_float_pct": 15.0,
+      "face_value_pkr": 10.0,
+      "market_cap_pkr": 315000000000.0,
+      "pe_ttm": 13.03,
+      "annual_summary": {
+        "2025": {
+          "Sales": 170057696.0,
+          "Profit after Taxation": 30468054.0,
+          "EPS": 14.51
+        },
+        "2024": {
+          "Sales": 238422133.0,
+          "Profit after Taxation": 34983238.0,
+          "EPS": 16.66
+        },
+        "2023": {
+          "Sales": 232754821.0,
+          "Profit after Taxation": 22399399.0,
+          "EPS": 10.67
+        },
+        "2022": {
+          "Sales": 158797102.0,
+          "Profit after Taxation": 14301979.0,
+          "EPS": 6.81
+        }
+      },
+      "ratio_summary": {
+        "2025": {
+          "Gross Profit Margin (%)": 41.96,
+          "Net Profit Margin (%)": 17.92,
+          "EPS Growth (%)": -12.91,
+          "PEG": -0.81
+        },
+        "2024": {
+          "Gross Profit Margin (%)": 36.7,
+          "Net Profit Margin (%)": 14.67,
+          "EPS Growth (%)": 56.14,
+          "PEG": 0.08
+        },
+        "2023": {
+          "Gross Profit Margin (%)": 31.11,
+          "Net Profit Margin (%)": 9.62,
+          "EPS Growth (%)": 56.68,
+          "PEG": 0.06
+        },
+        "2022": {
+          "Gross Profit Margin (%)": 33.04,
+          "Net Profit Margin (%)": 9.01,
+          "EPS Growth (%)": -22.61,
+          "PEG": -0.22
+        }
+      },
+      "source_url": "https://dps.psx.com.pk/company/FATIMA",
+      "source_html_sha256": "cb3cc958647be0ddb9678823d2cd6abe083e14c4538403ccba5bb49d72f68ffa"
     },
     "FCCL": {
       "ticker": "FCCL",
-      "quote_close_pkr": 61.71,
-      "quote_date": "2026-11-13",
+      "quote_close_pkr": 58.88,
+      "quote_date": "2026-12-11",
       "psx_sector_text": null,
       "shares_outstanding": 2452847220.0,
       "free_float_shares": 858496527.0,
       "free_float_pct": 35.0,
       "face_value_pkr": 10.0,
-      "market_cap_pkr": 151365201950.0,
-      "pe_ttm": 8.48,
+      "market_cap_pkr": 144423644310.0,
+      "pe_ttm": 8.09,
       "annual_summary": {
         "2026": {
           "Sales": 93690178.0,
@@ -430,19 +554,19 @@
         }
       },
       "source_url": "https://dps.psx.com.pk/company/FCCL",
-      "source_html_sha256": "dc1e1fabd63be848534173e6ce8e3aaf7e4191ac06bcae80cc31183242959c6d"
+      "source_html_sha256": "228243b5190dec2f0b8fb26962faea85cb6c0efe76b252f4094729445730e2ef"
     },
     "FFC": {
       "ticker": "FFC",
-      "quote_close_pkr": 569.12,
-      "quote_date": "2026-11-13",
+      "quote_close_pkr": 576.35,
+      "quote_date": "2026-12-11",
       "psx_sector_text": null,
       "shares_outstanding": 1439023262.0,
       "free_float_shares": 791462794.0,
       "free_float_pct": 55.0,
       "face_value_pkr": 10.0,
-      "market_cap_pkr": 818976918870.0,
-      "pe_ttm": 10.2,
+      "market_cap_pkr": 829381057050.0,
+      "pe_ttm": 10.33,
       "annual_summary": {
         "2025": {
           "Sales": 432410443.0,
@@ -492,19 +616,19 @@
         }
       },
       "source_url": "https://dps.psx.com.pk/company/FFC",
-      "source_html_sha256": "0be3d1ab407df911d620c3d1dac82b2fce1c0e23b70df6bb8e2a7c96d1b8476c"
+      "source_html_sha256": "975ffff0b6a272cf196430b9c13d4003353de1f91b4201205bc9ffa27cca747d"
     },
     "FFL": {
       "ticker": "FFL",
-      "quote_close_pkr": 14.79,
-      "quote_date": "2026-11-13",
+      "quote_close_pkr": 14.87,
+      "quote_date": "2026-12-11",
       "psx_sector_text": null,
       "shares_outstanding": 2519963139.0,
       "free_float_shares": 503992628.0,
       "free_float_pct": 20.0,
       "face_value_pkr": 10.0,
-      "market_cap_pkr": 37270254830.0,
-      "pe_ttm": 37.92,
+      "market_cap_pkr": 37471851880.0,
+      "pe_ttm": 38.13,
       "annual_summary": {
         "2025": {
           "Sales": 28878619.0,
@@ -554,19 +678,19 @@
         }
       },
       "source_url": "https://dps.psx.com.pk/company/FFL",
-      "source_html_sha256": "f762e49f9dba74b936bd831e280d7fa297d06d6f46191647595fde0d416c4fad"
+      "source_html_sha256": "e92d9a4d1bd30c7713c2b32d0a71ff89410d6f570bf62a81a65d10ce64f8b32c"
     },
     "GAL": {
       "ticker": "GAL",
-      "quote_close_pkr": 563.09,
-      "quote_date": "2026-11-13",
+      "quote_close_pkr": 524.48,
+      "quote_date": "2026-12-11",
       "psx_sector_text": null,
       "shares_outstanding": 57002500.0,
       "free_float_shares": 22801000.0,
       "free_float_pct": 40.0,
       "face_value_pkr": 10.0,
-      "market_cap_pkr": 32097537730.0,
-      "pe_ttm": 8.23,
+      "market_cap_pkr": 29896671200.0,
+      "pe_ttm": 7.67,
       "annual_summary": {
         "2026": {
           "Sales": 28833951.0,
@@ -616,19 +740,19 @@
         }
       },
       "source_url": "https://dps.psx.com.pk/company/GAL",
-      "source_html_sha256": "507898be6b640f82b32d5a847f456aa6e32716aa7e738563d4ea830e9cc32723"
+      "source_html_sha256": "340e80f2105b410521dabc0a1ac3baf2e2d16d4a32e94ffbbeeb1480f9c80624"
     },
     "GHNI": {
       "ticker": "GHNI",
-      "quote_close_pkr": 1262.05,
-      "quote_date": "2026-11-13",
+      "quote_close_pkr": 1153.89,
+      "quote_date": "2026-12-11",
       "psx_sector_text": null,
       "shares_outstanding": 42608844.0,
       "free_float_shares": 14913095.0,
       "free_float_pct": 35.0,
       "face_value_pkr": 10.0,
-      "market_cap_pkr": 53774491570.0,
-      "pe_ttm": 6.77,
+      "market_cap_pkr": 49165919000.0,
+      "pe_ttm": 6.19,
       "annual_summary": {
         "2026": {
           "Sales": 60658134.0,
@@ -678,19 +802,19 @@
         }
       },
       "source_url": "https://dps.psx.com.pk/company/GHNI",
-      "source_html_sha256": "57b207b25ce7c9f467ee8718e08fa884a4bb8f41491ba015e736cb6759beae20"
+      "source_html_sha256": "93a748f5f1986761e6c7fafa49b979d87353b063626dc87a5bbfad90c515d40b"
     },
     "HCAR": {
       "ticker": "HCAR",
-      "quote_close_pkr": 205.26,
-      "quote_date": "2026-11-13",
+      "quote_close_pkr": 195.18,
+      "quote_date": "2026-12-11",
       "psx_sector_text": null,
       "shares_outstanding": 142800000.0,
       "free_float_shares": 28560000.0,
       "free_float_pct": 20.0,
       "face_value_pkr": 10.0,
-      "market_cap_pkr": 29311128000.0,
-      "pe_ttm": 5.99,
+      "market_cap_pkr": 27871704000.0,
+      "pe_ttm": 4.98,
       "annual_summary": {
         "2026": {
           "Sales": 122283173.0,
@@ -740,19 +864,19 @@
         }
       },
       "source_url": "https://dps.psx.com.pk/company/HCAR",
-      "source_html_sha256": "10e081927219d05c76fb89e38c170cd18b3dca9d342d9eda777e77c2e0bf0af2"
+      "source_html_sha256": "337e9b7591d153c3a2e1e84615793a749d992975f4bfbf32d16d7d6956ef901d"
     },
     "HUBC": {
       "ticker": "HUBC",
-      "quote_close_pkr": 204.2,
-      "quote_date": "2026-11-13",
+      "quote_close_pkr": 210.97,
+      "quote_date": "2026-12-11",
       "psx_sector_text": null,
       "shares_outstanding": 1297154400.0,
       "free_float_shares": 972865790.0,
       "free_float_pct": 75.0,
       "face_value_pkr": 10.0,
-      "market_cap_pkr": 264878928480.0,
-      "pe_ttm": 10.73,
+      "market_cap_pkr": 273660663769.99997,
+      "pe_ttm": 11.09,
       "annual_summary": {
         "2026": {
           "Sales": null,
@@ -802,19 +926,19 @@
         }
       },
       "source_url": "https://dps.psx.com.pk/company/HUBC",
-      "source_html_sha256": "355b54f9f92ad03fd2e12f8c7b49613fbd847ac16731e793542f67bcd57585ba"
+      "source_html_sha256": "9bda27b5c8a8b9229ae8f45bdb1eb01d4e0097e7032b44de84b9f6aade896e73"
     },
     "LUCK": {
       "ticker": "LUCK",
-      "quote_close_pkr": 443.04,
-      "quote_date": "2026-11-13",
+      "quote_close_pkr": 418.93,
+      "quote_date": "2026-12-11",
       "psx_sector_text": null,
       "shares_outstanding": 1465000000.0,
       "free_float_shares": 439500000.0,
       "free_float_pct": 30.0,
       "face_value_pkr": 2.0,
-      "market_cap_pkr": 649053600000.0,
-      "pe_ttm": 13.21,
+      "market_cap_pkr": 613732450000.0,
+      "pe_ttm": 12.49,
       "annual_summary": {
         "2026": {
           "Sales": 136527017.0,
@@ -864,19 +988,19 @@
         }
       },
       "source_url": "https://dps.psx.com.pk/company/LUCK",
-      "source_html_sha256": "565e05da2d929df1d9ba69bc75467aa36c5265dd96e18878ba4ea55b0db895af"
+      "source_html_sha256": "ddfe9581a74d2a6a1665cd6dec26e05ec38dd31767fbf4d473b4edb7769fc4fd"
     },
     "MARI": {
       "ticker": "MARI",
-      "quote_close_pkr": 719.3,
-      "quote_date": "2026-11-13",
+      "quote_close_pkr": 693.8,
+      "quote_date": "2026-12-11",
       "psx_sector_text": null,
       "shares_outstanding": 1200622500.0,
       "free_float_shares": 240124500.0,
       "free_float_pct": 20.0,
       "face_value_pkr": 10.0,
-      "market_cap_pkr": 863607764250.0,
-      "pe_ttm": 9.27,
+      "market_cap_pkr": 832991890500.0,
+      "pe_ttm": 8.94,
       "annual_summary": {
         "2026": {
           "Sales": 191663216.0,
@@ -926,19 +1050,19 @@
         }
       },
       "source_url": "https://dps.psx.com.pk/company/MARI",
-      "source_html_sha256": "5e379c15d2ac9128a9bcc9f8456e470e6c243101c21102a7fe7d525e59f7806d"
+      "source_html_sha256": "e7049134a77438f456da218b7b94d15054fe3366b7936237a957111dbb97d05a"
     },
     "MEBL": {
       "ticker": "MEBL",
-      "quote_close_pkr": 556.25,
-      "quote_date": "2026-11-13",
+      "quote_close_pkr": 539.54,
+      "quote_date": "2026-12-11",
       "psx_sector_text": null,
       "shares_outstanding": 1807096448.0,
       "free_float_shares": 451774112.0,
       "free_float_pct": 25.0,
       "face_value_pkr": 10.0,
-      "market_cap_pkr": 1005197399200.0,
-      "pe_ttm": 10.43,
+      "market_cap_pkr": 975000817550.0,
+      "pe_ttm": 10.11,
       "annual_summary": {
         "2025": {
           "Mark-up Earned": 420462297.0,
@@ -988,19 +1112,19 @@
         }
       },
       "source_url": "https://dps.psx.com.pk/company/MEBL",
-      "source_html_sha256": "7d69819f6b711d74cfbce85885e92c294d49e4bff66398f2b6ba51904c142638"
+      "source_html_sha256": "3672eadc3e1ed737c94a1746db9e813ff29cbec5d9776f8acb29977d70f89255"
     },
     "MLCF": {
       "ticker": "MLCF",
-      "quote_close_pkr": 103.93,
-      "quote_date": "2026-11-13",
+      "quote_close_pkr": 103.68,
+      "quote_date": "2026-12-11",
       "psx_sector_text": null,
       "shares_outstanding": 1047562608.0,
       "free_float_shares": 471403174.0,
       "free_float_pct": 45.0,
       "face_value_pkr": 10.0,
-      "market_cap_pkr": 108873181850.0,
-      "pe_ttm": 13.66,
+      "market_cap_pkr": 108611291200.0,
+      "pe_ttm": 13.62,
       "annual_summary": {
         "2026": {
           "Sales": 70731652.0,
@@ -1050,19 +1174,143 @@
         }
       },
       "source_url": "https://dps.psx.com.pk/company/MLCF",
-      "source_html_sha256": "f8c74a977d04bca86299ab750d0e9f77e1cc870b95d7d73d830ba84d39ea6bfc"
+      "source_html_sha256": "5942690e34ed1a4ad947461d8c586e8aa613b49d4a04665c226451643fd5c70f"
+    },
+    "MTL": {
+      "ticker": "MTL",
+      "quote_close_pkr": 295.94,
+      "quote_date": "2026-12-11",
+      "psx_sector_text": null,
+      "shares_outstanding": 399031894.0,
+      "free_float_shares": 179564352.0,
+      "free_float_pct": 45.0,
+      "face_value_pkr": 5.0,
+      "market_cap_pkr": 118089498710.0,
+      "pe_ttm": 15.15,
+      "annual_summary": {
+        "2026": {
+          "Sales": 63755236.0,
+          "Profit after Taxation": 7840789.0,
+          "EPS": 19.65
+        },
+        "2025": {
+          "Sales": 52108997.0,
+          "Profit after Taxation": 6372928.0,
+          "EPS": 15.97
+        },
+        "2024": {
+          "Sales": 91534501.0,
+          "Profit after Taxation": 10224875.0,
+          "EPS": 52.26
+        },
+        "2023": {
+          "Sales": 44190843.0,
+          "Profit after Taxation": 3377636.0,
+          "EPS": 17.61
+        }
+      },
+      "ratio_summary": {
+        "2026": {
+          "Gross Profit Margin (%)": 31.94,
+          "Net Profit Margin (%)": 12.3,
+          "EPS Growth (%)": 23.04,
+          "PEG": 0.67
+        },
+        "2025": {
+          "Gross Profit Margin (%)": 26.61,
+          "Net Profit Margin (%)": 12.23,
+          "EPS Growth (%)": -69.44,
+          "PEG": -0.5
+        },
+        "2024": {
+          "Gross Profit Margin (%)": 23.42,
+          "Net Profit Margin (%)": 11.17,
+          "EPS Growth (%)": 196.76,
+          "PEG": 0.06
+        },
+        "2023": {
+          "Gross Profit Margin (%)": 20.01,
+          "Net Profit Margin (%)": 7.64,
+          "EPS Growth (%)": -37.53,
+          "PEG": -0.59
+        }
+      },
+      "source_url": "https://dps.psx.com.pk/company/MTL",
+      "source_html_sha256": "e59c388226123c5e4c4e9a9374ae8d598a4848a2da99d994f43f00d9df0568a8"
+    },
+    "NCPL": {
+      "ticker": "NCPL",
+      "quote_close_pkr": 47.09,
+      "quote_date": "2026-12-11",
+      "psx_sector_text": null,
+      "shares_outstanding": 367346939.0,
+      "free_float_shares": 202040816.0,
+      "free_float_pct": 55.0,
+      "face_value_pkr": 10.0,
+      "market_cap_pkr": 17298367360.0,
+      "pe_ttm": 6.96,
+      "annual_summary": {
+        "2026": {
+          "Sales": 9427057.0,
+          "Profit after Taxation": 2479930.0,
+          "EPS": 6.75
+        },
+        "2025": {
+          "Sales": 5566149.0,
+          "Profit after Taxation": -3375920.0,
+          "EPS": -9.19
+        },
+        "2024": {
+          "Sales": 15215087.0,
+          "Profit after Taxation": 4912312.0,
+          "EPS": 13.37
+        },
+        "2023": {
+          "Sales": 18220811.0,
+          "Profit after Taxation": 3956563.0,
+          "EPS": 10.77
+        }
+      },
+      "ratio_summary": {
+        "2026": {
+          "Gross Profit Margin (%)": 15.64,
+          "Net Profit Margin (%)": 26.31,
+          "EPS Growth (%)": 173.45,
+          "PEG": 0.05
+        },
+        "2025": {
+          "Gross Profit Margin (%)": 38.74,
+          "Net Profit Margin (%)": -60.65,
+          "EPS Growth (%)": -168.74,
+          "PEG": 0.02
+        },
+        "2024": {
+          "Gross Profit Margin (%)": 32.13,
+          "Net Profit Margin (%)": 32.29,
+          "EPS Growth (%)": 24.14,
+          "PEG": 0.09
+        },
+        "2023": {
+          "Gross Profit Margin (%)": 27.76,
+          "Net Profit Margin (%)": 21.71,
+          "EPS Growth (%)": 57.92,
+          "PEG": 0.03
+        }
+      },
+      "source_url": "https://dps.psx.com.pk/company/NCPL",
+      "source_html_sha256": "1a9d4894d814bb4e52c2e17b2abce1e08a7676efb1b9170885e2352511d232b2"
     },
     "NML": {
       "ticker": "NML",
-      "quote_close_pkr": 131.13,
-      "quote_date": "2026-11-13",
+      "quote_close_pkr": 128.06,
+      "quote_date": "2026-12-11",
       "psx_sector_text": null,
       "shares_outstanding": 351599848.0,
       "free_float_shares": 158219932.0,
       "free_float_pct": 45.0,
       "face_value_pkr": 10.0,
-      "market_cap_pkr": 46105288070.0,
-      "pe_ttm": 7.34,
+      "market_cap_pkr": 45025876530.0,
+      "pe_ttm": 7.17,
       "annual_summary": {
         "2026": {
           "Sales": 181644861.0,
@@ -1112,19 +1360,19 @@
         }
       },
       "source_url": "https://dps.psx.com.pk/company/NML",
-      "source_html_sha256": "d1051a8619ca32f10a7c7816467b5d0c0d63cbd1a41221afe8d99b9dc24c40b1"
+      "source_html_sha256": "571d8be70b295164d97a4961073c7cac6af7ebdb9b577dc5ac2a729a172d31d8"
     },
     "NRL": {
       "ticker": "NRL",
-      "quote_close_pkr": 451.33,
-      "quote_date": "2026-11-13",
+      "quote_close_pkr": 436.42,
+      "quote_date": "2026-12-11",
       "psx_sector_text": null,
       "shares_outstanding": 79966560.0,
       "free_float_shares": 38315412.0,
       "free_float_pct": 47.91,
       "face_value_pkr": 10.0,
-      "market_cap_pkr": 36091307520.0,
-      "pe_ttm": 2.16,
+      "market_cap_pkr": 34899006120.0,
+      "pe_ttm": 2.09,
       "annual_summary": {
         "2026": {
           "Sales": 440844806.0,
@@ -1174,19 +1422,19 @@
         }
       },
       "source_url": "https://dps.psx.com.pk/company/NRL",
-      "source_html_sha256": "724302ca54a5ecb67640b3fc4a87166f1e52386af7322aebb9bebf25207c0564"
+      "source_html_sha256": "97181c9a8d4455c9eb78ec5cb2d77df5ce30b2225372eb0ce1d5850ab3d9ffbb"
     },
     "OGDC": {
       "ticker": "OGDC",
-      "quote_close_pkr": 315.87,
-      "quote_date": "2026-11-13",
+      "quote_close_pkr": 290.69,
+      "quote_date": "2026-12-11",
       "psx_sector_text": null,
       "shares_outstanding": 4300928400.0,
       "free_float_shares": 645139260.0,
       "free_float_pct": 15.0,
       "face_value_pkr": 10.0,
-      "market_cap_pkr": 1358534253710.0,
-      "pe_ttm": 5.17,
+      "market_cap_pkr": 1250236876600.0,
+      "pe_ttm": 4.76,
       "annual_summary": {
         "2026": {
           "Sales": 449190752.0,
@@ -1236,19 +1484,19 @@
         }
       },
       "source_url": "https://dps.psx.com.pk/company/OGDC",
-      "source_html_sha256": "c8be9b3c60203b19aa0318fdb0d601da4b21ce004dc257906c836717f703f1de"
+      "source_html_sha256": "d66b3f2cc71e7cfcc5d7720ddd48a9bb441acc2c0df0b2251d4397dfab8ba49a"
     },
     "PAEL": {
       "ticker": "PAEL",
-      "quote_close_pkr": 35.58,
-      "quote_date": "2026-11-13",
+      "quote_close_pkr": 32.04,
+      "quote_date": "2026-12-11",
       "psx_sector_text": null,
       "shares_outstanding": 923649501.0,
       "free_float_shares": 508007226.0,
       "free_float_pct": 55.0,
       "face_value_pkr": 10.0,
-      "market_cap_pkr": 32863449250.0,
-      "pe_ttm": 9.88,
+      "market_cap_pkr": 29593730010.0,
+      "pe_ttm": 8.9,
       "annual_summary": {
         "2025": {
           "Sales": 63523506.0,
@@ -1298,19 +1546,81 @@
         }
       },
       "source_url": "https://dps.psx.com.pk/company/PAEL",
-      "source_html_sha256": "07604f884a14d814b1944d5630d6e017a98d5b3979449c95dde7349e74834e77"
+      "source_html_sha256": "b92b3f47abe2da27057e0f924e775c79e7cd444296a85c53ad0dd5d2f5eff78a"
+    },
+    "PIBTL": {
+      "ticker": "PIBTL",
+      "quote_close_pkr": 12.38,
+      "quote_date": "2026-12-11",
+      "psx_sector_text": null,
+      "shares_outstanding": 1786092772.0,
+      "free_float_shares": 893046386.0,
+      "free_float_pct": 50.0,
+      "face_value_pkr": 10.0,
+      "market_cap_pkr": 22111828520.0,
+      "pe_ttm": 6.22,
+      "annual_summary": {
+        "2026": {
+          "Sales": 16388191.0,
+          "Profit after Taxation": 3372548.0,
+          "EPS": 1.89
+        },
+        "2025": {
+          "Sales": 9969183.0,
+          "Profit after Taxation": -257930.0,
+          "EPS": -0.14
+        },
+        "2024": {
+          "Sales": 13852284.0,
+          "Profit after Taxation": 1764987.0,
+          "EPS": 0.99
+        },
+        "2023": {
+          "Sales": 9072699.0,
+          "Profit after Taxation": -2155640.0,
+          "EPS": -1.21
+        }
+      },
+      "ratio_summary": {
+        "2026": {
+          "Gross Profit Margin (%)": 33.26,
+          "Net Profit Margin (%)": 20.58,
+          "EPS Growth (%)": 1450.0,
+          "PEG": 0.01
+        },
+        "2025": {
+          "Gross Profit Margin (%)": 20.66,
+          "Net Profit Margin (%)": -2.59,
+          "EPS Growth (%)": -114.14,
+          "PEG": 0.55
+        },
+        "2024": {
+          "Gross Profit Margin (%)": 36.44,
+          "Net Profit Margin (%)": 12.74,
+          "EPS Growth (%)": 181.82,
+          "PEG": 0.03
+        },
+        "2023": {
+          "Gross Profit Margin (%)": 17.64,
+          "Net Profit Margin (%)": -23.76,
+          "EPS Growth (%)": -245.71,
+          "PEG": 0.01
+        }
+      },
+      "source_url": "https://dps.psx.com.pk/company/PIBTL",
+      "source_html_sha256": "6a42dc0ad8511013854dc06fc73314bd14b5145d901d71fef008c8689cc97921"
     },
     "PPL": {
       "ticker": "PPL",
-      "quote_close_pkr": 226.07,
-      "quote_date": "2026-11-13",
+      "quote_close_pkr": 207.13,
+      "quote_date": "2026-12-11",
       "psx_sector_text": null,
       "shares_outstanding": 2720967548.0,
       "free_float_shares": 669603651.0,
       "free_float_pct": 24.61,
       "face_value_pkr": 10.0,
-      "market_cap_pkr": 615129133580.0,
-      "pe_ttm": 5.94,
+      "market_cap_pkr": 563594008220.0,
+      "pe_ttm": 5.44,
       "annual_summary": {
         "2026": {
           "Sales": 264014554.0,
@@ -1360,19 +1670,19 @@
         }
       },
       "source_url": "https://dps.psx.com.pk/company/PPL",
-      "source_html_sha256": "76018df2cbca1e308a39ab27b0e75cee212ab1e89aad10a3f6961a13cf2e7f8c"
+      "source_html_sha256": "d103ed5b3237ebc72f58516970dab3e0d5a93e97baa5802961beb20b4f49f2b0"
     },
     "PRL": {
       "ticker": "PRL",
-      "quote_close_pkr": 80.28,
-      "quote_date": "2026-11-13",
+      "quote_close_pkr": 79.15,
+      "quote_date": "2026-12-11",
       "psx_sector_text": null,
       "shares_outstanding": 630000000.0,
       "free_float_shares": 252000000.0,
       "free_float_pct": 40.0,
       "face_value_pkr": 10.0,
-      "market_cap_pkr": 50576400000.0,
-      "pe_ttm": 1.76,
+      "market_cap_pkr": 49864500000.0,
+      "pe_ttm": 1.74,
       "annual_summary": {
         "2026": {
           "Sales": 350838916.0,
@@ -1422,19 +1732,19 @@
         }
       },
       "source_url": "https://dps.psx.com.pk/company/PRL",
-      "source_html_sha256": "8f6b4af47bf891fb865f3cd400d78859a24f5898b64721d0e4baa4488f1f8f86"
+      "source_html_sha256": "cc0e71df4f3de3076b287489ac804fdd9f0424012bd61d66608f0389983cc2b8"
     },
     "PSO": {
       "ticker": "PSO",
-      "quote_close_pkr": 368.94,
-      "quote_date": "2026-11-13",
+      "quote_close_pkr": 353.17,
+      "quote_date": "2026-12-11",
       "psx_sector_text": null,
       "shares_outstanding": 469473300.0,
       "free_float_shares": 234736650.0,
       "free_float_pct": 50.0,
       "face_value_pkr": 10.0,
-      "market_cap_pkr": 173207479300.0,
-      "pe_ttm": 5.54,
+      "market_cap_pkr": 165803885360.0,
+      "pe_ttm": 5.31,
       "annual_summary": {
         "2026": {
           "Sales": 3050025916.0,
@@ -1484,19 +1794,19 @@
         }
       },
       "source_url": "https://dps.psx.com.pk/company/PSO",
-      "source_html_sha256": "63e0e9461f3d899f9dd5b9cfe69a36f33a39363b1627664f7aabd4f6ed375321"
+      "source_html_sha256": "e8e316a0b7a1f073b9844caccc4335ac7b8a72f53eaa0fbf5b2cbfd035950bca"
     },
     "SAZEW": {
       "ticker": "SAZEW",
-      "quote_close_pkr": 1486.81,
-      "quote_date": "2026-11-13",
+      "quote_close_pkr": 1359.22,
+      "quote_date": "2026-12-11",
       "psx_sector_text": null,
       "shares_outstanding": 60445961.0,
       "free_float_shares": 21156087.0,
       "free_float_pct": 35.0,
       "face_value_pkr": 10.0,
-      "market_cap_pkr": 89871659270.0,
-      "pe_ttm": 3.87,
+      "market_cap_pkr": 82159359110.0,
+      "pe_ttm": 3.54,
       "annual_summary": {
         "2026": {
           "Sales": 191715354.0,
@@ -1546,19 +1856,19 @@
         }
       },
       "source_url": "https://dps.psx.com.pk/company/SAZEW",
-      "source_html_sha256": "5901026893b952b2ce8562045b951fa61a0d7bfff183d849de5100bfa7c786c1"
+      "source_html_sha256": "6f38c072b4fb974bea81a4ed91910af88c92f8c5af5ac10ee62add09252479b3"
     },
     "SEARL": {
       "ticker": "SEARL",
-      "quote_close_pkr": 79.22,
-      "quote_date": "2026-11-13",
+      "quote_close_pkr": 77.58,
+      "quote_date": "2026-12-11",
       "psx_sector_text": null,
       "shares_outstanding": 588218590.0,
       "free_float_shares": 294109294.0,
       "free_float_pct": 50.0,
       "face_value_pkr": 10.0,
-      "market_cap_pkr": 46598676700.0,
-      "pe_ttm": 11.98,
+      "market_cap_pkr": 45633998210.0,
+      "pe_ttm": 11.74,
       "annual_summary": {
         "2026": {
           "Sales": 31641832.0,
@@ -1608,19 +1918,19 @@
         }
       },
       "source_url": "https://dps.psx.com.pk/company/SEARL",
-      "source_html_sha256": "bddf6ced337a9055a88fd3bd5f0ec97c1405a408dc2a0773f30450bc6c4e3d4e"
+      "source_html_sha256": "f04b95ec2b58b3125a8d19372994cb86f3317319f7c2a08b45586bc616533293"
     },
     "SNGP": {
       "ticker": "SNGP",
-      "quote_close_pkr": 93.95,
-      "quote_date": "2026-11-13",
+      "quote_close_pkr": 87.23,
+      "quote_date": "2026-12-11",
       "psx_sector_text": null,
       "shares_outstanding": 634216665.0,
       "free_float_shares": 253686666.0,
       "free_float_pct": 40.0,
       "face_value_pkr": 10.0,
-      "market_cap_pkr": 59584655680.0,
-      "pe_ttm": 4.02,
+      "market_cap_pkr": 55322719690.0,
+      "pe_ttm": 3.69,
       "annual_summary": {
         "2026": {
           "Sales": 1113072594.0,
@@ -1670,19 +1980,19 @@
         }
       },
       "source_url": "https://dps.psx.com.pk/company/SNGP",
-      "source_html_sha256": "106cb25c981516ea0ed524fbbbb6adfe170a515cea3e83af7a96400a6e387112"
+      "source_html_sha256": "5011eaefc95104893c8e4aa7e41eac2e086bf969b82194b70d7ca6322f422336"
     },
     "SSGC": {
       "ticker": "SSGC",
-      "quote_close_pkr": 23.82,
-      "quote_date": "2026-11-13",
+      "quote_close_pkr": 22.95,
+      "quote_date": "2026-12-11",
       "psx_sector_text": null,
       "shares_outstanding": 880916309.0,
       "free_float_shares": 336892131.0,
       "free_float_pct": 38.24,
       "face_value_pkr": 10.0,
-      "market_cap_pkr": 20983426480.0,
-      "pe_ttm": 22.26,
+      "market_cap_pkr": 20217029290.0,
+      "pe_ttm": 21.86,
       "annual_summary": {
         "2026": {
           "Sales": 349091616.0,
@@ -1732,19 +2042,19 @@
         }
       },
       "source_url": "https://dps.psx.com.pk/company/SSGC",
-      "source_html_sha256": "97c7523ba4add9c7fd92fefdc304cbc70839760dddfec3ec677dd338a85f0a4b"
+      "source_html_sha256": "5359140c132303cf421f3eaa89b2921c7a340633c81b77d7e2806ec6739fff24"
     },
     "SYS": {
       "ticker": "SYS",
-      "quote_close_pkr": 114.57,
-      "quote_date": "2026-11-13",
+      "quote_close_pkr": 117.86,
+      "quote_date": "2026-12-11",
       "psx_sector_text": null,
       "shares_outstanding": 1530982855.0,
       "free_float_shares": 995138856.0,
       "free_float_pct": 65.0,
       "face_value_pkr": 2.0,
-      "market_cap_pkr": 175404705700.0,
-      "pe_ttm": 24.53,
+      "market_cap_pkr": 180441639290.0,
+      "pe_ttm": 25.24,
       "annual_summary": {
         "2025": {
           "Sales": 44230607.0,
@@ -1794,19 +2104,19 @@
         }
       },
       "source_url": "https://dps.psx.com.pk/company/SYS",
-      "source_html_sha256": "e3e8980ea845d9a66f7b5c83711f5b09338e2f402ea4186638abc0f2aa661a3b"
+      "source_html_sha256": "50fa9ed166d0c59cdedc99c6492d87c3f64fbb83ca932521e27ec3f2f87c9468"
     },
     "TREET": {
       "ticker": "TREET",
-      "quote_close_pkr": 25.98,
-      "quote_date": "2026-11-13",
+      "quote_close_pkr": 26.22,
+      "quote_date": "2026-12-11",
       "psx_sector_text": null,
       "shares_outstanding": 371028814.0,
       "free_float_shares": 204065848.0,
       "free_float_pct": 55.0,
       "face_value_pkr": 10.0,
-      "market_cap_pkr": 9639328590.0,
-      "pe_ttm": 8.96,
+      "market_cap_pkr": 9728375500.0,
+      "pe_ttm": 9.04,
       "annual_summary": {
         "2026": {
           "Sales": 13863546.0,
@@ -1856,7 +2166,7 @@
         }
       },
       "source_url": "https://dps.psx.com.pk/company/TREET",
-      "source_html_sha256": "32a5b41f4ef350823584fcd3c529e1faa266f0291d26ac8e4738e1433e953a84"
+      "source_html_sha256": "1f81f2cd369346f013f0e85eaff156389881340481b584394c2ff2c1f6f181ca"
     }
   }
 }

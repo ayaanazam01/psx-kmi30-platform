@@ -1176,16 +1176,28 @@ def run_fundamentals_persistence(tickers: Optional[List[str]] = None) -> Dict[st
                         )
                         metrics_count += 1
 
-                    # Shariah evaluation on preferred basis (or whichever is available for that year)
+                    # Shariah evaluation on preferred basis (fallback to alternate basis if pref BS unavailable)
                     if basis == pref_basis:
                         years_for_pref.append(yr)
+                        sh_facts = facts_t
                         sh_eval = evaluate_from_facts(
                             ticker=company.ticker,
                             sector_code=sector.code,
-                            facts=facts_t,
+                            facts=sh_facts,
                             shares_outstanding=company.shares_outstanding,
                             market_price=company.latest_price_pkr,
                         )
+                        if sh_eval is None:
+                            alt_basis = "UNCONSOLIDATED" if pref_basis == "CONSOLIDATED" else "CONSOLIDATED"
+                            alt_yr_entry = by_basis.get(alt_basis, {}).get(yr)
+                            if alt_yr_entry:
+                                sh_eval = evaluate_from_facts(
+                                    ticker=company.ticker,
+                                    sector_code=sector.code,
+                                    facts=alt_yr_entry["facts"],
+                                    shares_outstanding=company.shares_outstanding,
+                                    market_price=company.latest_price_pkr,
+                                )
                         if sh_eval is not None:
                             as_of = year_map[yr]["period_end"] or dt.date(yr, 6, 30)
                             sh_row = ShariahScreening(

@@ -32,16 +32,20 @@ MACRO_RATES_PATH = _ROOT_DIR / "data/raw/market/macro_rates.json"
 
 
 def build_macro_rates() -> dict:
-    """Build the macro rates dict from settings."""
+    """Build the macro rates dict from SBP official benchmarks and settings."""
     return {
         "risk_free_rate": settings.SBP_RISK_FREE_RATE,
+        "sbp_policy_rate": settings.SBP_POLICY_RATE,
+        "mtb_12m_yield": settings.SBP_MTB_12M_YIELD,
+        "pib_10y_yield": settings.SBP_RISK_FREE_RATE,
         "equity_risk_premium": settings.EQUITY_RISK_PREMIUM,
         "country_risk_premium": settings.COUNTRY_RISK_PREMIUM,
         "default_terminal_growth": settings.DEFAULT_TERMINAL_GROWTH,
         "as_of_date": dt.date.today().isoformat(),
-        "source": "SBP Policy Rate Nov 2026 (settings default)",
+        "source": "State Bank of Pakistan (sbp.org.pk) — 10Y PIB Cut-Off 12.85% / Policy Rate 12.00% (MPC Oct 27, 2026)",
         "notes": (
-            "Risk-free rate = SBP overnight repo rate proxy. "
+            "Risk-free rate = SBP 10-Year Fixed-Rate PIB auction cut-off yield (12.85%); "
+            "SBP Policy Rate = 12.00%; 12-Month MTB cut-off = 12.64%. "
             "ERP = Pakistan equity risk premium over risk-free rate. "
             "CRP = Country risk premium (Damodaran methodology for Pakistan)."
         ),

@@ -138,6 +138,10 @@ PL_EXACT_AND_PRIORITY: List[Tuple[str, str]] = [
     ("loss before levy and taxation", "profit_before_levy_and_tax"),
     ("loss before levy and income tax", "profit_before_levy_and_tax"),
     ("loss before levies and income tax", "profit_before_levy_and_tax"),
+    ("profit before income tax, minimum tax and final tax", "profit_before_levy_and_tax"),
+    ("profit/(loss) before taxation and levies", "profit_before_levy_and_tax"),
+    ("profit / (loss) before taxation and levies", "profit_before_levy_and_tax"),
+    ("profit before taxation and levies", "profit_before_levy_and_tax"),
     ("profit before taxation and levy", "profit_before_levy_and_tax"),
     ("profit before tax and levy", "profit_before_levy_and_tax"),
     ("loss before taxation and levy", "profit_before_levy_and_tax"),
@@ -186,9 +190,14 @@ PL_EXACT_AND_PRIORITY: List[Tuple[str, str]] = [
     ("profit after tax", "profit_after_tax"),
     ("net profit for the year", "profit_after_tax"),
     ("net profit after taxation for the year from continuing operations", "profit_after_tax"),
+    ("profit / (loss) for the year", "profit_after_tax"),
+    ("profit/(loss) for the year", "profit_after_tax"),
+    ("profit / (loss) for the period", "profit_after_tax"),
+    ("profit/(loss) for the period", "profit_after_tax"),
     ("profit for the year", "profit_after_tax"),
     ("profit for the period", "profit_after_tax"),
     ("loss for the year", "profit_after_tax"),
+    ("loss for the period", "profit_after_tax"),
     ("net profit", "profit_after_tax"),
     ("attributable to: owners", "profit_attributable_owners"),
     ("equity holders of the holding company", "profit_attributable_owners"),
@@ -495,7 +504,7 @@ def detect_scale(text: str) -> float:
     and mid-page statement headers often place 'Rupees in 000' past offset 1600) and
     prioritizes explicit thousands over incidental 'Rupees' EPS sub-headers.
     """
-    norm = _nfkc(text)
+    norm = _nfkc(text).replace("\u2019", "'").replace("\u2018", "'").replace("\u201c", '"').replace("\u201d", '"')
     head = re.sub(r"\s+", " ", norm)
 
     if _SCALE_THOUSAND_RE.search(head):
@@ -579,20 +588,60 @@ _DATE_PATTERNS = [
 
 def parse_period_end(text: str, fye_month_hint: int = 6) -> Optional[Tuple[int, str]]:
     head = re.sub(r"\s+", " ", _nfkc(text)[:1400])
+    candidates: List[Tuple[int, str]] = []
     for idx, pat in enumerate(_DATE_PATTERNS):
-        m = pat.search(head)
-        if not m:
-            continue
-        if idx in (0, 2):
-            day = int(m.group(1))
-            mon = _MONTH_MAP.get(m.group(2).lower(), fye_month_hint)
-            yr = int(m.group(3))
-        else:
-            mon = _MONTH_MAP.get(m.group(1).lower(), fye_month_hint)
-            day = int(m.group(2))
-            yr = int(m.group(3))
-        if 1 <= mon <= 12 and 1 <= day <= 31:
-            return yr, f"{yr}-{mon:02d}-{day:02d}"
+        for m in pat.finditer(head):
+            if idx in (0, 2):
+                day = int(m.group(1))
+                mon = _MONTH_MAP.get(m.group(2).lower(), fye_month_hint)
+                yr = int(m.group(3))
+            else:
+                mon = _MONTH_MAP.get(m.group(1).lower(), fye_month_hint)
+                day = int(m.group(2))
+                yr = int(m.group(3))
+            if 2015 <= yr <= 2030 and 1 <= mon <= 12 and 1 <= day <= 31:
+                candidates.append((yr, f"{yr}-{mon:02d}-{day:02d}"))
+    if not candidates:
+        return None
+    # Prefer the most recent reporting date (avoids picking comparative audited FYE over interim end)
+    candidates.sort(key=lambda x: x[1], reverse=True)
+    return candidates[0]
+
+
+def extract_period_end_from_filename(filename: str) -> Optional[str]:
+    """Extract YYYY-MM-DD period-end date from PSX quarterly/interim filenames when explicitly encoded."""
+    fn = filename.replace("Marach", "March").replace("marach", "march")
+    m_iso = re.search(r"(20[12]\d)[-_](\d{2})[-_](\d{2})", fn)
+    if m_iso:
+        yr, mo, dy = int(m_iso.group(1)), int(m_iso.group(2)), int(m_iso.group(3))
+        if 1 <= mo <= 12 and 1 <= dy <= 31:
+            return f"{yr}-{mo:02d}-{dy:02d}"
+    m_dmy = re.search(r"(?<!\d)(\d{2})[-_](\d{2})[-_](20[12]\d)(?!\d)", fn)
+    if m_dmy:
+        dy, mo, yr = int(m_dmy.group(1)), int(m_dmy.group(2)), int(m_dmy.group(3))
+        if 1 <= mo <= 12 and 1 <= dy <= 31:
+            return f"{yr}-{mo:02d}-{dy:02d}"
+    m_mdy = re.search(
+        r"(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)[-_,\s]+(\d{1,2})(?:st|nd|rd|th)?[-_,\s]+(20[12]\d)",
+        fn,
+        re.IGNORECASE,
+    )
+    if m_mdy:
+        mo = _MONTH_MAP.get(m_mdy.group(1).lower(), 0)
+        dy, yr = int(m_mdy.group(2)), int(m_mdy.group(3))
+        if 1 <= mo <= 12 and 1 <= dy <= 31:
+            return f"{yr}-{mo:02d}-{dy:02d}"
+    m_dmy_txt = re.search(
+        r"(\d{1,2})(?:st|nd|rd|th)?[-_,\s]+(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)[-_,\s]+(20[12]\d)",
+        fn,
+        re.IGNORECASE,
+    )
+    if m_dmy_txt:
+        dy = int(m_dmy_txt.group(1))
+        mo = _MONTH_MAP.get(m_dmy_txt.group(2).lower(), 0)
+        yr = int(m_dmy_txt.group(3))
+        if 1 <= mo <= 12 and 1 <= dy <= 31:
+            return f"{yr}-{mo:02d}-{dy:02d}"
     return None
 
 
@@ -673,7 +722,24 @@ def detect_statement_header(visual_top_text: str, full_page_text: Optional[str] 
         "analysis of statement", "profit and loss summary", "summary of statement",
         "financial summary", "balance sheet summary", "statement of changes in equity",
     ]
-    if any(ex in tl for ex in exclusions):
+    # Guard against decorative sidebar navigation tabs mentioning "Independent Auditor's Report"
+    # or "Statement of Changes in Equity" on actual primary statement pages (e.g. MARI FY2026)
+    fl_check = re.sub(r"\s+", " ", _nfkc(full_page_text)).lower() if full_page_text else tl
+    has_primary_stmt_date_title = bool(
+        re.search(
+            r"(?:statement of financial position\s+as\s+at|statement of profit or loss\s+(?:and\s+other\s+comprehensive\s+income\s+)?for\s+the\s+(?:year|period|three|six|nine)|statement of cash flows\s+for\s+the\s+(?:year|period|three|six|nine))",
+            tl,
+        )
+    )
+    is_actual_audit_opinion = any(
+        k in fl_check for k in ("we have audited", "basis for opinion", "key audit matters", "responsibilities of management")
+    )
+    sidebar_safe = {"independent auditor", "auditors' report", "auditor's report", "statement of changes in equity"}
+    effective_exclusions = [
+        ex for ex in exclusions
+        if not (has_primary_stmt_date_title and not is_actual_audit_opinion and ex in sidebar_safe)
+    ]
+    if any(ex in tl for ex in effective_exclusions):
         return None, "UNCONSOLIDATED"
 
     if "unconsolidated" in tl or "separate financial" in tl or "standalone" in tl:
@@ -795,6 +861,12 @@ def _map_label(label: str, stmt_type: str, bs_section: Optional[str] = None, all
             return True  # caller decides whether to ignore _header
         if block_tax_codes and code in ("income_tax", "taxation", "levy_final_tax"):
             return False
+        if stmt_type == "PL" and code == "levy_final_tax":
+            if any(bad in norm for bad in ("trade discount", "sales tax", "excise", "price differential", "duties", "rebate", "commission", "petroleum development")):
+                return False
+        if stmt_type == "PL" and code == "profit_after_tax":
+            if any(bad in norm for bad in ("share of", "equity method", "associate", "joint venture", "other comprehensive")):
+                return False
         if stmt_type == "CF" and code == "depreciation_amortisation":
             if any(
                 bad in norm
@@ -1494,6 +1566,37 @@ def extract_statement_pages_from_rows(
                 items.append(li)
                 vals["total_liabilities"] = li
 
+            # Audited grand-total fallback: when explicit Total Assets == Total Equity & Liabilities (<0.1%)
+            # and Total Equity is extracted, derive Total Liabilities = (E&L - Equity) if missing or if
+            # a label-less NCL subtotal guess caused a mismatch (e.g. FCCL FY2026, LUCK FY2026).
+            tel_it = vals.get("total_equity_and_liabilities")
+            te_it = vals.get("total_equity")
+            tl_it = vals.get("total_liabilities")
+            if ta_it and tel_it and te_it and ta_it.reported_value > 0:
+                if abs(ta_it.reported_value - tel_it.reported_value) <= max(5.0, abs(ta_it.reported_value) * 0.001):
+                    implied_tl = tel_it.reported_value - te_it.reported_value
+                    if 0 < implied_tl < tel_it.reported_value:
+                        need_override = (tl_it is None) or (
+                            tl_it.raw_label.startswith("Derived Total Liabilities")
+                            and ncl_it is not None
+                            and "(Subtotal)" in ncl_it.raw_label
+                            and abs(ta_it.reported_value - (te_it.reported_value + tl_it.reported_value)) > max(5.0, abs(ta_it.reported_value) * 0.001)
+                        )
+                        if need_override:
+                            if tl_it is not None and tl_it in items:
+                                items.remove(tl_it)
+                            li = ExtractedLineItem(
+                                "total_liabilities",
+                                "Derived Total Liabilities (Audited E&L - Equity)",
+                                implied_tl,
+                                tel_it.page_number,
+                                "BS",
+                                yr,
+                                is_comparative=is_comp,
+                            )
+                            items.append(li)
+                            vals["total_liabilities"] = li
+
             if "total_equity" not in vals and equity_subtotals.get(sk):
                 chosen = None
                 tl_it = vals.get("total_liabilities")
@@ -1995,7 +2098,7 @@ class PDFExtractor:
                             used_ocr_fallback = True
                             vl = view_text.lower()
 
-                if not detected_interim and "condensed interim" in vl[:450]:
+                if not detected_interim and "annual" not in self.filename.lower() and "condensed interim" in vl[:450]:
                     detected_interim = True
                     max_cols = 4
 
@@ -2060,13 +2163,21 @@ class PDFExtractor:
         if not matched_pages:
             return []
 
-        if period_end_date is None:
+        file_interim_ped = extract_period_end_from_filename(self.filename) if detected_interim else None
+        if file_interim_ped:
+            period_end_date = file_interim_ped
+            fiscal_year = int(file_interim_ped[:4])
+        elif period_end_date is None:
             last_day = calendar.monthrange(fiscal_year, self.fye_month_hint)[1]
             period_end_date = f"{fiscal_year}-{self.fye_month_hint:02d}-{last_day:02d}"
 
         # Group contiguous pages into clusters; allow multiple non-contiguous clusters per (basis, stmt_type)
         clusters: Dict[Tuple[str, str], List[Dict[str, Any]]] = {}
         for pg_num, stmt_type, basis, scale, method, rows, n_ycols, pg_ped in matched_pages:
+            if file_interim_ped:
+                # Never let a comparative audited FYE BS column override the explicit interim filing period end
+                if not pg_ped or int(pg_ped[5:7]) == self.fye_month_hint:
+                    pg_ped = file_interim_ped
             key = (basis, stmt_type)
             clist = clusters.setdefault(key, [])
             if clist and (pg_num - clist[-1]["pages"][-1][0] <= 2) and len(clist[-1]["pages"]) < 4:
@@ -2236,9 +2347,14 @@ class PDFExtractor:
         if n_pages == 0:
             return []
 
-        fiscal_year = self.source_fiscal_year or 2024
-        last_day = calendar.monthrange(fiscal_year, self.fye_month_hint)[1]
-        period_end_date = f"{fiscal_year}-{self.fye_month_hint:02d}-{last_day:02d}"
+        file_interim_ped = extract_period_end_from_filename(self.filename) if self.is_interim else None
+        if file_interim_ped:
+            period_end_date = file_interim_ped
+            fiscal_year = int(file_interim_ped[:4])
+        else:
+            fiscal_year = self.source_fiscal_year or 2024
+            last_day = calendar.monthrange(fiscal_year, self.fye_month_hint)[1]
+            period_end_date = f"{fiscal_year}-{self.fye_month_hint:02d}-{last_day:02d}"
 
         cache_file = self.ocr_cache_dir / self.ticker / f"{Path(self.filename).stem}_tesseract_v2.json"
         if cache_file.exists():

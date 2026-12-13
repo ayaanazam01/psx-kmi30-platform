@@ -331,10 +331,10 @@ def classify_pdf_type(pdf_path: str) -> Dict[str, Any]:
 
 def build_universe_and_manifests(refresh_psx: bool = False) -> Dict[str, Any]:
     db = SessionLocal()
-    reports_root = ROOT_DIR / "Reports"
+    reports_root = REPORTS_DIR
     manifest_dir = ROOT_DIR / "data/manifests"
     metadata_dir = ROOT_DIR / "data/raw/metadata"
-    reports_out_dir = ROOT_DIR / "Reports"
+    reports_out_dir = REPORTS_DIR
 
     manifest_dir.mkdir(parents=True, exist_ok=True)
     metadata_dir.mkdir(parents=True, exist_ok=True)
@@ -564,8 +564,13 @@ build_all = build_universe_and_manifests
 # Part 2: Phase 2 — PDF Extraction, Scale Calibration & Statement Persistence
 # ---------------------------------------------------------------------------
 
-REPORTS_DIR = ROOT_DIR / "Reports"
-QUARTERLY_REPORTS_DIR = ROOT_DIR / "Reports_Quarterly"
+_FD_DIR = ROOT_DIR / "FINANCIAL DATASET"
+REPORTS_DIR = (_FD_DIR / "Reports") if (_FD_DIR / "Reports").exists() else (ROOT_DIR / "Reports")
+QUARTERLY_REPORTS_DIR = (
+    (_FD_DIR / "Reports_Quarterly")
+    if (_FD_DIR / "Reports_Quarterly").exists()
+    else (ROOT_DIR / "Reports_Quarterly")
+)
 BENCHMARKS_PATH = ROOT_DIR / "data/raw/metadata/psx_portal_financial_benchmarks.json"
 PROCESSED_DIR = ROOT_DIR / "data/processed"
 
@@ -789,7 +794,29 @@ def _calibrate_pdf_statements(
                 )
             elif needs_check and ref_rev and ref_rev > 0:
                 best_sc = min(VALID_SCALES, key=lambda sc: abs(((anchor * sc) / ref_rev) - 2.0))
-                if best_sc != st.reporting_scale and 0.02 <= (anchor * best_sc) / ref_rev <= 80.0:
+                mcap_forbids_best = bool(
+                    target_type == "BS"
+                    and mcap
+                    and mcap > 0
+                    and ((anchor * best_sc) / mcap < 0.005)
+                    and (0.01 <= cur_abs / mcap <= 50.0)
+                )
+                same_pdf_pl_agrees = bool(
+                    pl_sc
+                    and pl_sc == st.reporting_scale
+                    and (
+                        target_type == "CF"
+                        or not mcap
+                        or mcap <= 0
+                        or (0.01 <= cur_abs / mcap <= 50.0)
+                    )
+                )
+                if (
+                    best_sc != st.reporting_scale
+                    and not mcap_forbids_best
+                    and not same_pdf_pl_agrees
+                    and 0.02 <= (anchor * best_sc) / ref_rev <= 80.0
+                ):
                     old_sc = st.reporting_scale
                     st.reporting_scale = best_sc
                     st.reported_unit = scale_to_reported_unit(best_sc)
@@ -989,6 +1016,7 @@ def _run_ingestion_pass(
     preserve_verified: bool = True,
     repair_scale_clashes: bool = False,
     quarterly_mode: bool = False,
+    only_filenames: Optional[set[str]] = None,
 ) -> Dict[str, Any]:
     """Execute extraction, calibration, deduplication, and immutability-safe persistence for Annual or Quarterly PDFs."""
     PROCESSED_DIR.mkdir(parents=True, exist_ok=True)
@@ -1001,14 +1029,14 @@ def _run_ingestion_pass(
             q = q.filter(Company.ticker.in_([t.upper() for t in tickers]))
         company_rows = q.order_by(Company.ticker).all()
 
-        incremental_mode = bool(quarterly_mode or (tickers and preserve_verified))
-        if not tickers and not quarterly_mode:
+        incremental_mode = bool(quarterly_mode or preserve_verified or only_filenames is not None)
+        if not tickers and not quarterly_mode and not preserve_verified and only_filenames is None:
             db.query(FinancialLineItem).delete()
             db.query(FinancialStatement).delete()
             db.query(DataQualityIssue).delete()
             db.query(IngestionLog).delete()
             db.commit()
-        elif not preserve_verified and not quarterly_mode:
+        elif not preserve_verified and not quarterly_mode and only_filenames is None:
             cids = [c.id for c, _ in company_rows]
             st_ids = [s.id for s in db.query(FinancialStatement.id).filter(FinancialStatement.company_id.in_(cids)).all()]
             if st_ids:
@@ -1062,6 +1090,10 @@ def _run_ingestion_pass(
                 pdf_files,
                 key=lambda p: (-(extract_fy_from_filename(p.name) or 0), 1 if "_v2" in p.stem.lower() else 0, p.name),
             )
+            if only_filenames is not None:
+                ordered_pdfs = [p for p in ordered_pdfs if p.name in only_filenames]
+                if not ordered_pdfs:
+                    continue
 
             for pdf_path in ordered_pdfs:
                 total_pdfs_processed += 1
@@ -1390,6 +1422,7 @@ def run_ingestion_pipeline(
     force_reextract: bool = False,
     preserve_verified: bool = True,
     repair_scale_clashes: bool = False,
+    only_filenames: Optional[set[str]] = None,
 ) -> Dict[str, Any]:
     """Execute Annual PDF extraction, calibration, deduplication, and immutability-safe persistence."""
     return _run_ingestion_pass(
@@ -1399,6 +1432,7 @@ def run_ingestion_pipeline(
         preserve_verified=preserve_verified,
         repair_scale_clashes=repair_scale_clashes,
         quarterly_mode=False,
+        only_filenames=only_filenames,
     )
 
 

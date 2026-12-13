@@ -66,8 +66,10 @@ class Settings(BaseSettings):
     DATA_GOLDEN_SET_DIR: str = "./data/golden_set"
     LOGS_DIR: str = "./logs"
 
-    # Macro Defaults
-    SBP_RISK_FREE_RATE: float = 0.1550
+    # Macro Defaults (SBP Dec 2026: Policy Rate 12.00%, 10Y PIB Cut-Off Yield 12.85%)
+    SBP_RISK_FREE_RATE: float = 0.1285
+    SBP_POLICY_RATE: float = 0.1200
+    SBP_MTB_12M_YIELD: float = 0.1264
     EQUITY_RISK_PREMIUM: float = 0.0650
     COUNTRY_RISK_PREMIUM: float = 0.0400
     DEFAULT_TERMINAL_GROWTH: float = 0.0250

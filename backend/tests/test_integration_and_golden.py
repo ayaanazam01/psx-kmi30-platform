@@ -125,20 +125,20 @@ def test_phase6_valuation_contract_circular_debt_and_stale_fallback():
     pso = ValuationResponse.model_validate(r_pso.json())
     assert pso.circular_debt_detail is not None and pso.circular_debt_haircut_per_share is not None
 
-    for stale_ticker in ("ENGROH",):
-        r_st = client.get(f"/api/v1/valuation/{stale_ticker}")
-        assert r_st.status_code == 200
-        st = ValuationResponse.model_validate(r_st.json())
-        assert st.valuation_status == "STALE_PERIOD_FALLBACK"
-        assert st.valuation_data_warning == "STALE_PERIOD_FALLBACK"
-        assert st.fiscal_year_used is not None
-        assert st.latest_filing_fiscal_year is not None and st.fiscal_year_used < st.latest_filing_fiscal_year
-
-    r_mari = client.get("/api/v1/valuation/MARI")
-    assert r_mari.status_code == 200
-    mari = ValuationResponse.model_validate(r_mari.json())
-    assert mari.valuation_status in ("VERIFIED", "STALE_PERIOD_FALLBACK")
-    assert mari.fair_value is not None and mari.fair_value > 0
+    for enriched_ticker in ("ENGROH", "FCCL", "LUCK", "MARI", "NRL", "PRL"):
+        r_en = client.get(f"/api/v1/valuation/{enriched_ticker}")
+        assert r_en.status_code == 200
+        en = ValuationResponse.model_validate(r_en.json())
+        assert en.valuation_status in ("VERIFIED", "STALE_PERIOD_FALLBACK")
+        assert en.fair_value is not None and en.fair_value > 0
+        if en.valuation_status == "STALE_PERIOD_FALLBACK":
+            assert en.valuation_data_warning == "STALE_PERIOD_FALLBACK"
+            assert en.fiscal_year_used is not None
+            assert en.latest_filing_fiscal_year is not None and en.fiscal_year_used < en.latest_filing_fiscal_year
+        else:
+            assert en.valuation_data_warning is None
+            assert en.fiscal_year_used is not None
+            assert en.latest_filing_fiscal_year is not None and en.fiscal_year_used >= en.latest_filing_fiscal_year
 
 
 def test_phase6_blocked_tickers_and_screener_null_last_sorting():

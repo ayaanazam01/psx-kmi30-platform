@@ -67,6 +67,8 @@ htmlcov/
 frontend/.vercel/
 
 # Large Raw PDFs, OCR, Extraction & Processing Artifacts
+FINANCIAL DATASET/
+data/raw/metadata/*.html
 Reports/
 Reports_Quarterly/
 /ocr/
