@@ -26,6 +26,7 @@ import datetime as dt
 import json
 import logging
 import math
+import random
 import statistics
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
@@ -1009,6 +1010,140 @@ def compute_justified_pb(
     }
 
 
+def compute_bottom_up_beta(
+    sector_unlevered_beta: float,
+    debt_to_equity: float,
+    tax_rate: float,
+) -> float:
+    """Hamada bottom-up relevered equity beta: beta_L = beta_U * (1 + (1 - t) * D/E)."""
+    de_clamped = max(0.0, min(debt_to_equity, 4.0))
+    t_clamped = max(0.0, min(tax_rate, 0.55))
+    return round(sector_unlevered_beta * (1.0 + (1.0 - t_clamped) * de_clamped), 4)
+
+
+def compute_epv(
+    ebit_pkr: Optional[float],
+    tax_rate: float,
+    wacc: Optional[float],
+    cash_pkr: float,
+    total_debt_pkr: float,
+    minority_interest_pkr: float,
+    shares_outstanding: float,
+) -> Dict[str, Any]:
+    """Greenwald Earnings Power Value (no-growth floor): EPV = (NOPAT / WACC + Cash - Debt - NCI) / Shares."""
+    if not ebit_pkr or ebit_pkr <= 0 or not wacc or wacc <= 0.04 or not shares_outstanding or shares_outstanding <= 0:
+        return {"status": "INVALID", "reason": "NON_POSITIVE_EBIT_OR_WACC", "intrinsic_value_pkr": None}
+    nopat = ebit_pkr * (1.0 - max(0.0, min(tax_rate, 0.55)))
+    ev_epv = nopat / wacc
+    eq_epv = ev_epv + max(0.0, cash_pkr) - max(0.0, total_debt_pkr) - max(0.0, minority_interest_pkr)
+    if eq_epv <= 0:
+        return {"status": "INVALID", "reason": "NEGATIVE_EPV_EQUITY", "intrinsic_value_pkr": None}
+    return {
+        "status": "VALID",
+        "reason": None,
+        "intrinsic_value_pkr": round(eq_epv / shares_outstanding, 2),
+        "nopat_pkr": round(nopat, 2),
+        "enterprise_epv_pkr": round(ev_epv, 2),
+        "wacc_used": round(wacc, 5),
+    }
+
+
+def compute_reverse_dcf_implied_growth(
+    market_price_pkr: float,
+    base_fcff: Optional[float],
+    wacc: Optional[float],
+    terminal_growth: float,
+    cash_pkr: float,
+    total_debt_pkr: float,
+    minority_interest_pkr: float,
+    shares_outstanding: float,
+) -> Optional[float]:
+    """Solve via bisection for the 5-year FCF CAGR implied by the current market price."""
+    if (
+        not market_price_pkr or market_price_pkr <= 0
+        or not base_fcff or base_fcff <= 0
+        or not wacc or wacc <= terminal_growth + 0.01
+        or not shares_outstanding or shares_outstanding <= 0
+    ):
+        return None
+    tg = min(terminal_growth, settings.MAX_TERMINAL_GROWTH)
+
+    def _iv_at(g: float) -> float:
+        pv = 0.0
+        cf = base_fcff
+        for yr in range(1, 6):
+            cf = cf * (1.0 + g)
+            pv += cf / ((1.0 + wacc) ** yr)
+        tv = (cf * (1.0 + tg)) / (wacc - tg)
+        pv += tv / ((1.0 + wacc) ** 5)
+        eq = pv + max(0.0, cash_pkr) - max(0.0, total_debt_pkr) - max(0.0, minority_interest_pkr)
+        return eq / shares_outstanding
+
+    lo, hi = -0.35, 0.75
+    if _iv_at(lo) > market_price_pkr:
+        return round(lo, 4)
+    if _iv_at(hi) < market_price_pkr:
+        return round(hi, 4)
+    for _ in range(36):
+        mid = (lo + hi) / 2.0
+        if _iv_at(mid) < market_price_pkr:
+            lo = mid
+        else:
+            hi = mid
+    return round((lo + hi) / 2.0, 4)
+
+
+def compute_monte_carlo_dcf(
+    base_fcff: Optional[float],
+    stage1_growth: float,
+    base_wacc: Optional[float],
+    base_tg: float,
+    cash_pkr: float,
+    total_debt_pkr: float,
+    minority_interest_pkr: float,
+    shares_outstanding: float,
+    n_draws: int = 1000,
+    seed: int = 42,
+) -> Optional[Dict[str, Any]]:
+    """Deterministic-seed Monte Carlo simulation over WACC, growth, and terminal growth."""
+    if not base_fcff or base_fcff <= 0 or not base_wacc or base_wacc <= 0.06 or not shares_outstanding or shares_outstanding <= 0:
+        return None
+    rng = random.Random(seed)
+    draws: List[float] = []
+    for _ in range(n_draws):
+        w = max(0.09, rng.gauss(base_wacc, 0.015))
+        g1 = max(-0.12, min(0.25, rng.gauss(stage1_growth, 0.025)))
+        tg = max(0.01, min(settings.MAX_TERMINAL_GROWTH, rng.gauss(base_tg, 0.005)))
+        if w <= tg + 0.015:
+            w = tg + 0.02
+        pv = 0.0
+        cf = base_fcff
+        for yr in range(1, 6):
+            cf = cf * (1.0 + g1)
+            pv += cf / ((1.0 + w) ** yr)
+        tv = (cf * (1.0 + tg)) / (w - tg)
+        pv += tv / ((1.0 + w) ** 5)
+        eq = pv + max(0.0, cash_pkr) - max(0.0, total_debt_pkr) - max(0.0, minority_interest_pkr)
+        if eq > 0:
+            draws.append(eq / shares_outstanding)
+    if len(draws) < 20:
+        return None
+    draws.sort()
+    n = len(draws)
+    def _pct(p: float) -> float:
+        idx = min(n - 1, max(0, int(round(p * (n - 1)))))
+        return round(draws[idx], 2)
+    return {
+        "n_draws": n,
+        "p10": _pct(0.10),
+        "p25": _pct(0.25),
+        "p50": _pct(0.50),
+        "p75": _pct(0.75),
+        "p90": _pct(0.90),
+        "conservative_entry_range_pkr": [_pct(0.10), _pct(0.25)],
+    }
+
+
 # ---------------------------------------------------------------------------
 # 4. Dividends (Split/Bonus Adjusted), Winsorized Multiples, Sector Routing, Composite Blending
 # ---------------------------------------------------------------------------
@@ -1762,6 +1897,44 @@ def run_valuation_pipeline(tickers: Optional[List[str]] = None) -> Dict[str, Any
             bear_iv = scenario_blends["BEAR"]["fair_value"]
             bull_iv = scenario_blends["BULL"]["fair_value"]
 
+            # Stage 4: Additional independent diagnostics — Bottom-up Beta, EPV, Reverse DCF, Monte Carlo, Confidence Gate
+            _sec_unlev_beta = {
+                "CEMENT": 0.95, "FERTILIZER": 0.72, "E_AND_P": 0.85, "OMC": 0.88,
+                "REFINERY": 1.05, "POWER": 0.70, "AUTOMOBILE_ASSEMBLER": 0.98,
+                "TECH_AND_COMM": 1.02, "PHARMA": 0.75, "TEXTILE_COMPOSITE": 0.88,
+                "FOOD_AND_P_CARE": 0.72, "ENGINEERING": 0.95, "MISCELLANEOUS": 0.85,
+            }.get(sec.code, 0.85)
+            de_ratio_val = (debt_curr_bs / te) if (te and te > 0) else 0.0
+            bottom_up_beta = None if is_bank else compute_bottom_up_beta(_sec_unlev_beta, de_ratio_val, eff_tax)
+            ebit_for_epv = ttm_snap.get("ttm_ebit_pkr") if (has_ttm and ttm_snap.get("ttm_ebit_pkr")) else facts.get("operating_profit_ebit")
+            if ebit_for_epv is None and not is_bank:
+                ebit_for_epv = facts.get("gross_profit")
+            epv_out = (
+                {"status": "NOT_APPLICABLE", "reason": "BANK_SECTOR", "intrinsic_value_pkr": None}
+                if is_bank
+                else compute_epv(ebit_for_epv, eff_tax, wacc, cash_total, debt_curr_bs, minority, shares)
+            )
+            reverse_dcf_g = (
+                None
+                if is_bank
+                else compute_reverse_dcf_implied_growth(
+                    price, base_fcff, wacc, settings.DEFAULT_TERMINAL_GROWTH, cash_total, debt_curr_bs, minority, shares
+                )
+            )
+            monte_carlo_out = (
+                None
+                if is_bank
+                else compute_monte_carlo_dcf(
+                    base_fcff, max(-0.06, min(0.16, hist_rev_growth)), wacc, settings.DEFAULT_TERMINAL_GROWTH,
+                    cash_total, debt_curr_bs, minority, shares,
+                )
+            )
+            val_confidence = (
+                "LOW"
+                if (base_iv is None or base_blend["valuation_divergence_warning"] or gate_meta.get("valuation_data_warning") or dq_score < 0.60)
+                else ("MODERATE" if len(base_blend["normalized_weights"]) < 2 else "HIGH")
+            )
+
             # Classification honoring Margin of Safety >= 25%, data warnings, and divergence
             if base_iv is None or base_iv <= 0:
                 classification = "Insufficient Verified Data"
@@ -1837,7 +2010,12 @@ def run_valuation_pipeline(tickers: Optional[List[str]] = None) -> Dict[str, Any
                     "ttm_metrics": ttm_summary_payload if sc_name == "BASE" else None,
                     "cyclical_normalization": cyclical_anchors if sc_name == "BASE" else None,
                     "beta_adjusted": beta_adj,
+                    "beta_bottom_up": bottom_up_beta,
                     "beta_note": beta_note,
+                    "epv_model": epv_out if sc_name == "BASE" else None,
+                    "reverse_dcf_implied_growth": reverse_dcf_g if sc_name == "BASE" else None,
+                    "monte_carlo": monte_carlo_out if sc_name == "BASE" else None,
+                    "valuation_confidence": val_confidence if sc_name == "BASE" else None,
                     "risk_free_rate": rf,
                     "erp": erp,
                     "crp": crp,

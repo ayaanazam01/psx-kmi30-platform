@@ -22,6 +22,7 @@ interface AppLayoutProps {
 
 export function AppLayout({ children, selectedTicker, onSelectTicker }: AppLayoutProps) {
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [mlModalOpen, setMlModalOpen] = useState(false);
   const navigate = useNavigate();
 
   const { data: health, isError: healthError, isLoading: healthLoading } = useQuery({
@@ -44,6 +45,7 @@ export function AppLayout({ children, selectedTicker, onSelectTicker }: AppLayou
   });
 
   const mlVerified = Boolean(mlData?.any_model_beats_baseline);
+  const mlPromoStatus: string = mlData?.ml_promotion_status || (mlVerified ? 'VALIDATED' : 'EXPLORATORY');
 
   const tickers: string[] =
     universeData?.constituents?.map((c: { ticker: string }) => c.ticker) ?? KMI30_DEFAULT_TICKERS;
@@ -176,6 +178,24 @@ export function AppLayout({ children, selectedTicker, onSelectTicker }: AppLayou
               {healthError ? 'error' : health?.db_integrity ?? 'checking'}
             </span>
           </div>
+          {health?.db_sha256 && (
+            <div className="flex items-center justify-between text-[10px] text-slate-500" title={`Active DB SHA-256: ${health.db_sha256}`}>
+              <span>DB Hash</span>
+              <span className="text-slate-400">{String(health.db_sha256).slice(0, 10)}</span>
+            </div>
+          )}
+          {health?.statements_verified != null && (
+            <div className="flex items-center justify-between text-[10px] text-slate-500">
+              <span>Verified Stmts</span>
+              <span className="text-emerald-400">{health.statements_verified}/{health.statements_total}</span>
+            </div>
+          )}
+          {health?.newest_price_date && (
+            <div className="flex items-center justify-between text-[10px] text-slate-500">
+              <span>Prices As-Of</span>
+              <span className="text-slate-300">{health.newest_price_date}</span>
+            </div>
+          )}
         </div>
       </aside>
 
@@ -198,22 +218,57 @@ export function AppLayout({ children, selectedTicker, onSelectTicker }: AppLayou
             <span className="text-[11px] font-mono px-2 py-1 rounded bg-emerald-500/10 text-emerald-300 border border-emerald-500/20">
               {selectedTicker}
             </span>
-            <span
-              title={
-                mlVerified
-                  ? 'Purged walk-forward CV (45-day embargo, 35bps tx cost) verified positive OOS IC, IC-IR >= 0.30, and Net Sharpe above baselines.'
-                  : 'Purged walk-forward CV (45-day embargo, 35bps tx cost) empirical honesty gate: complex ML models did not meet all baseline/IC-IR verification thresholds.'
-              }
-              className={`hidden sm:inline-block text-[11px] font-mono px-2 py-1 rounded border ${
-                mlVerified
-                  ? 'bg-emerald-500/10 text-emerald-300 border-emerald-500/30'
-                  : 'bg-amber-500/10 text-amber-300 border-amber-500/30'
+            <button
+              type="button"
+              onClick={() => setMlModalOpen(true)}
+              title="Click for ML promotion gate criteria, HAC t-stat, Deflated Sharpe, and survivorship disclosure"
+              className={`hidden sm:inline-flex items-center gap-1.5 text-[11px] font-mono px-2.5 py-1 rounded border cursor-pointer transition-colors ${
+                mlPromoStatus === 'VALIDATED'
+                  ? 'bg-emerald-500/10 text-emerald-300 border-emerald-500/30 hover:bg-emerald-500/20'
+                  : mlPromoStatus === 'EXPLORATORY'
+                    ? 'bg-amber-500/10 text-amber-300 border-amber-500/30 hover:bg-amber-500/20'
+                    : 'bg-slate-800 text-slate-300 border-slate-700 hover:bg-slate-700'
               }`}
             >
-              ML Integrity: {mlVerified ? 'VERIFIED' : 'NOT VERIFIED'}
-            </span>
+              <Info className="w-3 h-3" />
+              ML: {mlPromoStatus}
+            </button>
           </div>
         </header>
+
+        {mlModalOpen && (
+          <div className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4" onClick={() => setMlModalOpen(false)}>
+            <div className="bg-[#0f172a] border border-slate-700 rounded-xl max-w-lg w-full p-5 space-y-3 text-xs" onClick={(e) => e.stopPropagation()}>
+              <div className="flex items-center justify-between border-b border-slate-800 pb-2">
+                <span className="font-mono font-bold text-white">ML Promotion Gate Status: {mlPromoStatus}</span>
+                <button onClick={() => setMlModalOpen(false)} className="text-slate-400 hover:text-white"><X className="w-4 h-4" /></button>
+              </div>
+              <p className="text-slate-300 leading-relaxed">
+                ML models run strictly as a secondary exploratory view and <strong>never</strong> override deterministic accounting valuations unless they pass every promotion gate: positive OOS Spearman IC with Newey-West HAC t-stat &gt; 2.0, Deflated Sharpe Ratio &ge; 0.95, sub-period IC stability, and net-of-cost Sharpe above all baselines (37.5 bps PSX round-trip cost).
+              </p>
+              {mlData?.experiments?.length > 0 && (
+                <div className="bg-slate-900/90 border border-slate-800 rounded-lg p-3 space-y-1 font-mono text-[11px]">
+                  {mlData.experiments.map((m: any) => (
+                    <div key={m.model_name} className="flex justify-between text-slate-300">
+                      <span>{m.model_name}</span>
+                      <span>IC={m.mean_spearman_ic ?? 'N/A'} | HAC t={m.hac_t_stat ?? 'N/A'} | Sharpe={m.oos_sharpe_net ?? 'N/A'} ({m.promotion_status})</span>
+                    </div>
+                  ))}
+                </div>
+              )}
+              <p className="text-[11px] text-amber-300/90 bg-amber-500/10 border border-amber-500/20 rounded-lg p-2.5">
+                <strong>Survivorship Caveat:</strong> {mlData?.survivorship_caveat || 'Backtests cover the 30 current KMI-30 constituents and carry survivorship bias. Decision support only.'}
+              </p>
+            </div>
+          </div>
+        )}
+
+        <div className="bg-slate-900/80 border-b border-slate-800/80 px-4 lg:px-6 py-1.5 text-[10px] font-mono text-slate-400 flex flex-wrap items-center justify-between gap-2">
+          <span>DECISION-SUPPORT RESEARCH TERMINAL ONLY &mdash; NOT INVESTMENT ADVICE; NO GUARANTEED RETURNS.</span>
+          {health?.newest_price_date && (
+            <span>Prices As-Of: {health.newest_price_date} | Latest Filing: {health.newest_filing_date || 'N/A'}</span>
+          )}
+        </div>
 
         <main className="flex-1 p-4 lg:p-6 max-w-[1440px] w-full mx-auto">
           {children}

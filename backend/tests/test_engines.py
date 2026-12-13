@@ -1245,3 +1245,249 @@ def test_phase7_through_the_cycle_margin_fade_eliminates_peak_trough_distortion(
         cyclical_anchors=anchors_peak,
     )
     assert dcf_neg["status"] == "INVALID" and dcf_neg["intrinsic_value_pkr"] is None
+
+
+# ===========================================================================
+# Section: Stage 3-6 Trade-Readiness, Registry, Valuation & ML Rigor Tests
+# ===========================================================================
+
+
+def test_stage3_core_ebit_excludes_other_income_and_associates_and_luck_audit():
+    """Stage 3: Core EBIT excludes Other Income & Associates (Core OM <= GM); LUCK FY17-FY26 clean."""
+    from backend.app.services.fundamentals import (
+        _derive_ebit,
+        _derive_pbit_incl_other,
+        compute_company_year_metrics,
+        get_metric_registry,
+    )
+    from backend.app.core import FundamentalMetric
+
+    facts = {
+        "turnover_net": 400e9,
+        "cost_of_sales": -280e9,
+        "gross_profit": 120e9,            # 30.0% Gross Margin
+        "distribution_cost": -10e9,
+        "admin_expenses": -8e9,
+        "other_operating_expenses": -6e9,
+        "other_operating_income": 20e9,   # Non-core
+        "share_of_profit_associates": 18e9,  # Non-core
+        "finance_cost": -2e9,
+        "profit_before_tax": 132e9,
+        "income_tax": -42e9,
+        "profit_after_tax": 90e9,
+        "depreciation_amortisation": 16e9,
+    }
+    core_ebit = _derive_ebit(facts)
+    pbit_incl = _derive_pbit_incl_other(facts)
+    assert core_ebit is not None and abs(core_ebit - 96e9) < 1e-3  # 120 - 24 = 96B (24% <= 30% GM)
+    assert pbit_incl is not None and abs(pbit_incl - 134e9) < 1e-3  # 132 + 2 = 134B (incl Other + Assoc)
+
+    ratios = {m.metric_code: m for m in compute_company_year_metrics("TEST", "CEMENT", 2026, facts)}
+    assert abs(ratios["gross_margin"].value - 0.30) < 1e-6
+    assert abs(ratios["operating_margin"].value - 0.24) < 1e-6
+    assert ratios["operating_margin"].value <= ratios["gross_margin"].value
+    assert abs(ratios["operating_profit_incl_other_margin"].value - (134e9 / 400e9)) < 1e-6
+    assert abs(ratios["ebitda"].value - 112e9) < 1e-3
+
+    reg = get_metric_registry()
+    assert "operating_margin" in reg and "operating_profit_incl_other_margin" in reg
+
+    # Live DB regression guard on LUCK (fixes 0.4b, 0.4c, 0.4e)
+    db = SessionLocal()
+    try:
+        comp = db.query(Company).filter(Company.ticker == "LUCK").first()
+        assert comp is not None
+        rows = (
+            db.query(FundamentalMetric)
+            .filter(
+                FundamentalMetric.company_id == comp.id,
+                FundamentalMetric.basis == "CONSOLIDATED",
+                FundamentalMetric.metric_code.in_(("gross_margin", "operating_margin", "ebitda")),
+            )
+            .all()
+        )
+        by_yr: dict[int, dict[str, float]] = {}
+        for r in rows:
+            if r.value is not None:
+                by_yr.setdefault(r.fiscal_year, {})[r.metric_code] = float(r.value)
+        for yr, m in by_yr.items():
+            if "gross_margin" in m and "operating_margin" in m:
+                assert m["operating_margin"] <= m["gross_margin"] + 1e-4, (
+                    f"LUCK FY{yr} Core OM {m['operating_margin']:.4f} > GM {m['gross_margin']:.4f}"
+                )
+        for yr in range(2019, 2027):
+            assert by_yr.get(yr, {}).get("ebitda", 0.0) > 0.0, f"LUCK FY{yr} EBITDA missing or non-positive"
+    finally:
+        db.close()
+
+
+def test_stage3_versioned_shariah_boundaries_and_purification():
+    """Stage 3: Versioned KMI-30 Shariah methodology exact boundaries, INSUFFICIENT_DATA, and purification."""
+    from backend.app.services.fundamentals import evaluate_kmi30_compliance, load_shariah_methodology
+
+    meth = load_shariah_methodology()
+    assert meth["methodology_id"] == "KMI30_PSX_MEEZAN_V2024"
+    assert meth["effective_date"]
+    assert meth["thresholds"]["max_interest_bearing_debt_to_assets"] == 0.37
+
+    # Exact pass boundary: 36.99% debt, 32.99% inv, 4.99% nc income, 25.00% illiquid, price >= NLAPS
+    ev_pass = evaluate_kmi30_compliance(
+        ticker="BOUND", sector_code="CEMENT",
+        total_assets=1000.0, total_liabilities=400.0, gross_revenue=1000.0,
+        interest_bearing_debt=369.9, non_compliant_investments=329.9,
+        non_compliant_income=49.9, illiquid_assets=250.0,
+        shares_outstanding=10.0, market_price=50.0,  # NLAPS=(1000-250-400)/10=35.0 <= 50.0
+    )
+    assert ev_pass.is_compliant is True
+    assert ev_pass.methodology_id == "KMI30_PSX_MEEZAN_V2024"
+    assert abs(ev_pass.purification_factor - 0.0499) < 1e-6
+    assert all(v == "PASS" for v in ev_pass.screen_statuses.values())
+
+    # Exact fail boundary: 37.00% debt, 33.00% inv, 5.00% nc income, 24.99% illiquid, missing market_price -> INSUFFICIENT_DATA
+    ev_fail = evaluate_kmi30_compliance(
+        ticker="BOUND", sector_code="CEMENT",
+        total_assets=1000.0, total_liabilities=400.0, gross_revenue=1000.0,
+        interest_bearing_debt=370.0, non_compliant_investments=330.0,
+        non_compliant_income=50.0, illiquid_assets=249.9,
+        shares_outstanding=10.0, market_price=None,
+    )
+    assert ev_fail.is_compliant is False
+    assert ev_fail.debt_screen_passed is False
+    assert ev_fail.investments_screen_passed is False
+    assert ev_fail.income_screen_passed is False
+    assert ev_fail.illiquid_screen_passed is False
+    assert ev_fail.screen_statuses["price_vs_nlaps"] == "INSUFFICIENT_DATA"
+
+
+def test_stage3_ratio_scale_invariance_and_edge_cases():
+    """Stage 3: Dimensionless ratios are scale-invariant across 1x/1000x/1e6x and reject negative equity / zero rev."""
+    from backend.app.services.fundamentals import compute_company_year_metrics
+
+    base_curr = {
+        "turnover_net": 500.0, "gross_profit": 150.0, "operating_profit_ebit": 100.0,
+        "profit_after_tax": 60.0, "total_assets": 1000.0, "total_equity": 400.0,
+        "current_assets": 300.0, "current_liabilities": 150.0, "net_cash_cfo": 80.0,
+    }
+    base_prev = {"total_assets": 900.0, "total_equity": 360.0, "turnover_net": 400.0}
+
+    r_1 = {m.metric_code: m.value for m in compute_company_year_metrics("SC1", "CEMENT", 2026, base_curr, base_prev)}
+    r_1k = {
+        m.metric_code: m.value
+        for m in compute_company_year_metrics(
+            "SC1K", "CEMENT", 2026,
+            {k: v * 1000.0 for k, v in base_curr.items()},
+            {k: v * 1000.0 for k, v in base_prev.items()},
+        )
+    }
+    for code in ("gross_margin", "operating_margin", "net_margin", "roa", "roe", "current_ratio", "ocf_margin"):
+        assert r_1[code] is not None and abs(r_1[code] - r_1k[code]) < 1e-9
+
+    # Negative equity -> ROE must be None; zero revenue -> margins must be None
+    edge = dict(base_curr, turnover_net=0.0, total_equity=-100.0)
+    r_edge = {m.metric_code: m.value for m in compute_company_year_metrics("EDGE", "CEMENT", 2026, edge, {"total_equity": -50.0})}
+    assert r_edge["gross_margin"] is None
+    assert r_edge["roe"] is None
+
+
+def test_stage4_epv_reverse_dcf_monte_carlo_and_bottom_up_beta():
+    """Stage 4: Hand-calculated EPV, Hamada bottom-up beta, Reverse DCF round-trip, and deterministic Monte Carlo."""
+    from backend.app.services.valuation import (
+        compute_bottom_up_beta,
+        compute_epv,
+        compute_monte_carlo_dcf,
+        compute_reverse_dcf_implied_growth,
+    )
+
+    # Hamada: 0.85 * (1 + (1 - 0.30) * 0.50) = 1.1475
+    assert abs(compute_bottom_up_beta(0.85, 0.50, 0.30) - 1.1475) < 1e-6
+
+    # Greenwald EPV: NOPAT=100*(1-0.30)=70B; EV=70/0.20=350B; Eq=350+20-50=320B; /1B shares = 320.00
+    epv = compute_epv(
+        ebit_pkr=100e9, tax_rate=0.30, wacc=0.20,
+        cash_pkr=20e9, total_debt_pkr=50e9, minority_interest_pkr=0.0, shares_outstanding=1e9,
+    )
+    assert epv["status"] == "VALID" and abs(epv["intrinsic_value_pkr"] - 320.0) < 0.01
+
+    # Reverse DCF exact round-trip against hand-calculated constant 10% 5Y FCF CAGR
+    cf = 20e9
+    pv = 0.0
+    for yr in range(1, 6):
+        cf *= 1.10
+        pv += cf / (1.20 ** yr)
+    tv = (cf * 1.03) / (0.20 - 0.03)
+    target_px = (pv + tv / (1.20 ** 5) + 10e9 - 5e9) / 1e9
+    implied_g = compute_reverse_dcf_implied_growth(
+        market_price_pkr=target_px, base_fcff=20e9,
+        wacc=0.20, terminal_growth=0.03, cash_pkr=10e9, total_debt_pkr=5e9,
+        minority_interest_pkr=0.0, shares_outstanding=1e9,
+    )
+    assert implied_g is not None and abs(implied_g - 0.10) < 0.0005
+
+    # Monte Carlo determinism & percentile ordering
+    mc1 = compute_monte_carlo_dcf(20e9, 0.08, 0.20, 0.03, 10e9, 5e9, 0.0, 1e9, n_draws=500, seed=42)
+    mc2 = compute_monte_carlo_dcf(20e9, 0.08, 0.20, 0.03, 10e9, 5e9, 0.0, 1e9, n_draws=500, seed=42)
+    assert mc1 is not None and mc1 == mc2
+    assert mc1["p10"] <= mc1["p25"] <= mc1["p50"] <= mc1["p75"] <= mc1["p90"]
+    assert mc1["conservative_entry_range_pkr"] == [mc1["p10"], mc1["p25"]]
+
+
+def test_stage5_trade_readiness_explicit_rule_gates():
+    """Stage 5: Rule-computed TRADE_READY vs RESEARCH_ONLY vs INSUFFICIENT_VERIFIED_DATA."""
+    from backend.app.core import evaluate_trade_readiness
+
+    today = dt.date(2026, 12, 11)
+    clean_contract = {
+        "available": True,
+        "valuation_status": "VERIFIED",
+        "valuation_data_warning": None,
+        "valuation_divergence_warning": False,
+        "circular_debt_haircut_per_share": 0.0,
+        "params": {"valuation_confidence": "HIGH", "scale_anomalies_blocked": 0},
+    }
+    # Liquid ticker (LUCK has ADV60 >> 25M in risk_analytics.json) -> TRADE_READY
+    tr_ok = evaluate_trade_readiness("LUCK", clean_contract, True, today, 30.0, today)
+    assert tr_ok["status"] == "TRADE_READY" and tr_ok["reasons"] == []
+
+    # Model divergence > 50% -> RESEARCH_ONLY with MODEL_DIVERGENCE flag
+    div_contract = dict(clean_contract, valuation_divergence_warning=True, params={"valuation_confidence": "LOW"})
+    tr_div = evaluate_trade_readiness("LUCK", div_contract, True, today, 30.0, today)
+    assert tr_div["status"] == "RESEARCH_ONLY"
+    assert "MODEL_DIVERGENCE" in tr_div["risk_flags"]
+
+    # Stale price (> 5 days) + missing Shariah -> RESEARCH_ONLY with itemized reasons
+    tr_stale = evaluate_trade_readiness("LUCK", clean_contract, False, dt.date(2026, 11, 1), 30.0, today)
+    assert tr_stale["status"] == "RESEARCH_ONLY"
+    assert "STALE_PRICE" in tr_stale["risk_flags"]
+    assert "SHARIAH_INDETERMINATE" in tr_stale["risk_flags"]
+
+    # Blocked valuation -> INSUFFICIENT_VERIFIED_DATA
+    blk = dict(clean_contract, available=False, valuation_status="INSUFFICIENT_VERIFIED_DATA")
+    tr_blk = evaluate_trade_readiness("LUCK", blk, True, today, 30.0, today)
+    assert tr_blk["status"] == "INSUFFICIENT_VERIFIED_DATA"
+
+
+def test_stage6_ml_hac_tstat_dsr_and_safe_publication_lag():
+    """Stage 6: HAC Newey-West t-stat, Deflated Sharpe Ratio, 2-day pub lag, and 37.5 bps PSX tx cost."""
+    from backend.app.services.ml_pipeline import (
+        PROMOTION_GATE_CONFIG,
+        PUBLICATION_SAFE_LAG_DAYS,
+        ROUND_TRIP_TX_COST,
+        _deflated_sharpe_probability,
+        _hac_newey_west_tstat,
+    )
+
+    assert PUBLICATION_SAFE_LAG_DAYS == 2
+    assert abs(ROUND_TRIP_TX_COST - 0.00375) < 1e-9
+    assert PROMOTION_GATE_CONFIG["min_hac_t_stat"] == 2.0
+    assert PROMOTION_GATE_CONFIG["min_deflated_sharpe_prob"] == 0.95
+
+    t_sig = _hac_newey_west_tstat([0.12, 0.10, 0.14, 0.09, 0.11, 0.13, 0.10, 0.12])
+    t_zero = _hac_newey_west_tstat([0.10, -0.10, 0.10, -0.10, 0.10, -0.10, 0.10, -0.10])
+    assert t_sig > 5.0 and abs(t_zero) < 0.05
+
+    dsr_high = _deflated_sharpe_probability(2.5, n_obs=16, n_trials=4)
+    dsr_low = _deflated_sharpe_probability(0.2, n_obs=16, n_trials=4)
+    dsr_more_trials = _deflated_sharpe_probability(1.5, n_obs=16, n_trials=20)
+    dsr_fewer_trials = _deflated_sharpe_probability(1.5, n_obs=16, n_trials=2)
+    assert dsr_high > dsr_low
+    assert dsr_more_trials < dsr_fewer_trials

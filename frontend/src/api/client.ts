@@ -107,6 +107,38 @@ export interface ValuationResponse {
   sensitivity: SensitivityMatrixData | null;
   parameters?: Record<string, unknown> | null;
   notes?: string | null;
+
+  epv_model?: {
+    status: string;
+    reason?: string | null;
+    intrinsic_value_pkr: number | null;
+    nopat_pkr?: number | null;
+    wacc_used?: number | null;
+  } | null;
+  reverse_dcf_implied_growth?: number | null;
+  monte_carlo?: {
+    n_draws: number;
+    p10: number;
+    p25: number;
+    p50: number;
+    p75: number;
+    p90: number;
+    conservative_entry_range_pkr: [number, number];
+  } | null;
+  beta_bottom_up?: number | null;
+  valuation_confidence?: 'HIGH' | 'MODERATE' | 'LOW' | string | null;
+  trade_readiness?: {
+    status: 'TRADE_READY' | 'RESEARCH_ONLY' | 'INSUFFICIENT_VERIFIED_DATA';
+    checks: Record<string, boolean>;
+    reasons: string[];
+    risk_flags: string[];
+    adv_60d_pkr?: number | null;
+    days_to_liquidate_5m_at_10pct_adv?: number | null;
+    annualized_volatility?: number | null;
+    max_drawdown_1y?: number | null;
+    cvar_95_daily?: number | null;
+    disclaimer?: string;
+  } | null;
 }
 
 export interface ScreenerRow {
@@ -119,6 +151,10 @@ export interface ScreenerRow {
   psx_pe_ttm: number | null;
   statement_validation_status: StatementValidationStatus;
   valuation_status: ValuationStatus;
+  base_period?: string | null;
+  trade_readiness_status?: 'TRADE_READY' | 'RESEARCH_ONLY' | 'INSUFFICIENT_VERIFIED_DATA';
+  trade_readiness_reasons?: string[];
+  risk_flags?: string[];
   fiscal_year_used: number | null;
   fair_value: number | null;
   upside_pct: number | null;

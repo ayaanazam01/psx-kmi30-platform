@@ -66,6 +66,95 @@ export function ValuationModelsPage({ selectedTicker }: { selectedTicker: string
     <div className="space-y-6">
       <ValuationHeaderCard data={data} />
 
+      {/* Stage 5 Trade-Readiness Gate + Stage 4 Independent Diagnostics (EPV, Reverse DCF, Monte Carlo, Beta) */}
+      {(data.trade_readiness || data.epv_model || data.monte_carlo) && (
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+          {data.trade_readiness && (
+            <div className="bg-[#111827] border border-slate-800 rounded-xl p-4 space-y-2.5 text-xs">
+              <div className="flex items-center justify-between">
+                <span className="font-semibold text-white">Rule-Computed Trade-Readiness Gate</span>
+                <span
+                  className={`px-2.5 py-0.5 rounded font-mono text-[11px] border ${
+                    data.trade_readiness.status === 'TRADE_READY'
+                      ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
+                      : data.trade_readiness.status === 'RESEARCH_ONLY'
+                        ? 'bg-amber-500/15 text-amber-300 border-amber-500/30'
+                        : 'bg-rose-500/15 text-rose-300 border-rose-500/30'
+                  }`}
+                >
+                  {data.trade_readiness.status}
+                </span>
+              </div>
+              <div className="grid grid-cols-2 gap-2 font-mono text-[11px] text-slate-300">
+                <div>60d Avg Daily Value: <span className="text-white">{fmtPKRCompact(data.trade_readiness.adv_60d_pkr)}</span></div>
+                <div>Days to Liquidate 5M: <span className="text-white">{data.trade_readiness.days_to_liquidate_5m_at_10pct_adv ?? 'N/A'} d</span></div>
+                <div>1Y Realized Vol: <span className="text-white">{fmtPct(data.trade_readiness.annualized_volatility)}</span></div>
+                <div>95% Daily CVaR: <span className="text-rose-300">{fmtPct(data.trade_readiness.cvar_95_daily, 2)}</span></div>
+              </div>
+              {data.trade_readiness.reasons.length > 0 && (
+                <ul className="list-disc pl-4 text-[11px] text-amber-300/90 space-y-0.5">
+                  {data.trade_readiness.reasons.map((rsn, i) => (
+                    <li key={i}>{rsn}</li>
+                  ))}
+                </ul>
+              )}
+              {data.trade_readiness.risk_flags.length > 0 && (
+                <div className="flex flex-wrap gap-1.5 pt-1">
+                  {data.trade_readiness.risk_flags.map((fl) => (
+                    <span key={fl} className="px-2 py-0.5 rounded bg-slate-800 text-slate-300 font-mono text-[10px]">{fl}</span>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
+          <div className="bg-[#111827] border border-slate-800 rounded-xl p-4 space-y-2.5 text-xs">
+            <div className="flex items-center justify-between">
+              <span className="font-semibold text-white">Independent Valuation Diagnostics &amp; Uncertainty</span>
+              {data.valuation_confidence && (
+                <span className={`px-2 py-0.5 rounded font-mono text-[10px] border ${
+                  data.valuation_confidence === 'HIGH'
+                    ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
+                    : data.valuation_confidence === 'LOW'
+                      ? 'bg-rose-500/15 text-rose-300 border-rose-500/30'
+                      : 'bg-sky-500/15 text-sky-300 border-sky-500/30'
+                }`}>
+                  Confidence: {data.valuation_confidence}
+                </span>
+              )}
+            </div>
+            <div className="grid grid-cols-2 gap-2.5 font-mono text-[11px]">
+              <div className="bg-slate-900/80 border border-slate-800 rounded-lg p-2.5">
+                <div className="text-slate-400">EPV (No-Growth Floor)</div>
+                <div className="text-white font-semibold mt-0.5">{fmtPKR(data.epv_model?.intrinsic_value_pkr, 2, 'N/A')}</div>
+              </div>
+              <div className="bg-slate-900/80 border border-slate-800 rounded-lg p-2.5">
+                <div className="text-slate-400">Reverse DCF Implied 5Y g</div>
+                <div className="text-white font-semibold mt-0.5">
+                  {data.reverse_dcf_implied_growth !== null && data.reverse_dcf_implied_growth !== undefined
+                    ? `${(data.reverse_dcf_implied_growth * 100).toFixed(1)}%`
+                    : 'N/A'}
+                </div>
+              </div>
+              <div className="bg-slate-900/80 border border-slate-800 rounded-lg p-2.5">
+                <div className="text-slate-400">Monte Carlo P10 / P50 / P90</div>
+                <div className="text-white font-semibold mt-0.5">
+                  {data.monte_carlo
+                    ? `${fmtNum(data.monte_carlo.p10, 0)} / ${fmtNum(data.monte_carlo.p50, 0)} / ${fmtNum(data.monte_carlo.p90, 0)}`
+                    : 'N/A'}
+                </div>
+              </div>
+              <div className="bg-slate-900/80 border border-slate-800 rounded-lg p-2.5">
+                <div className="text-slate-400">Bottom-Up Relevered Beta</div>
+                <div className="text-white font-semibold mt-0.5">
+                  {data.beta_bottom_up !== null && data.beta_bottom_up !== undefined ? data.beta_bottom_up.toFixed(2) : 'N/A'}
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
       <ModelBreakdownCards models={data.models} />
 
       {!isBlocked && (

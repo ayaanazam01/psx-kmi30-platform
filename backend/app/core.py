@@ -637,6 +637,153 @@ class ValuationResponse(BaseModel):
     parameters: Optional[Dict[str, Any]] = None
     notes: Optional[str] = None
 
+    # Stage 4 & 5 Trade-Readiness & Independent Valuation Diagnostics
+    epv_model: Optional[Dict[str, Any]] = None
+    reverse_dcf_implied_growth: Optional[float] = None
+    monte_carlo: Optional[Dict[str, Any]] = None
+    beta_bottom_up: Optional[float] = None
+    valuation_confidence: Optional[str] = None
+    trade_readiness: Optional[Dict[str, Any]] = None
+
+
+_RULES_CACHE: Optional[Dict[str, Any]] = None
+_RISK_CACHE: Optional[Dict[str, Any]] = None
+
+
+def _load_market_rules() -> Dict[str, Any]:
+    global _RULES_CACHE
+    if _RULES_CACHE is not None:
+        return _RULES_CACHE
+    p = ROOT_DIR / "data/raw/metadata/psx_market_rules.json"
+    if p.exists():
+        try:
+            _RULES_CACHE = json.loads(p.read_text(encoding="utf-8"))
+            return _RULES_CACHE
+        except Exception:
+            pass
+    _RULES_CACHE = {}
+    return _RULES_CACHE
+
+
+def _load_risk_stocks() -> Dict[str, Any]:
+    global _RISK_CACHE
+    if _RISK_CACHE is not None:
+        return _RISK_CACHE
+    p = ROOT_DIR / "data/processed/risk_analytics.json"
+    if p.exists():
+        try:
+            _RISK_CACHE = json.loads(p.read_text(encoding="utf-8")).get("stocks", {})
+            return _RISK_CACHE
+        except Exception:
+            pass
+    _RISK_CACHE = {}
+    return _RISK_CACHE
+
+
+def evaluate_trade_readiness(
+    ticker: str,
+    contract: Dict[str, Any],
+    shariah_present: bool,
+    latest_price_date: Optional[Any],
+    free_float_pct: Optional[float] = None,
+    reference_max_price_date: Optional[Any] = None,
+) -> Dict[str, Any]:
+    """
+    Stage 5.1 Rule-Computed Trade-Readiness Evaluator (never styling-driven).
+    Returns status in {TRADE_READY, RESEARCH_ONLY, INSUFFICIENT_VERIFIED_DATA}, explicit checks,
+    itemized failed-gate reasons, and risk flags.
+    """
+    rules = _load_market_rules().get("liquidity_trade_readiness_thresholds", {})
+    min_adv = float(rules.get("min_avg_daily_traded_value_60d_pkr", 25_000_000.0))
+    max_days_liq = float(rules.get("max_days_to_liquidate_at_10pct_adv", 5.0))
+    min_ff = float(rules.get("min_free_float_pct", 0.10))
+    max_px_stale = int(rules.get("max_price_staleness_calendar_days", 5))
+
+    risk_stock = _load_risk_stocks().get(ticker.upper(), {})
+    adv60 = risk_stock.get("adv_60d_pkr")
+    days_liq = risk_stock.get("days_to_liquidate_5m_at_10pct_adv")
+    params = contract.get("params") or {}
+
+    val_status = contract.get("valuation_status")
+    verified_fresh = val_status == "VERIFIED" and not contract.get("valuation_data_warning")
+    accounting_ok = (params.get("scale_anomalies_blocked") or 0) == 0 if isinstance(params.get("scale_anomalies_blocked"), int) else True
+
+    px_fresh = True
+    if latest_price_date is None:
+        px_fresh = False
+    elif reference_max_price_date is not None:
+        try:
+            px_fresh = abs((reference_max_price_date - latest_price_date).days) <= max_px_stale
+        except Exception:
+            px_fresh = True
+
+    div_warn = bool(contract.get("valuation_divergence_warning"))
+    val_conf = params.get("valuation_confidence") or ("LOW" if div_warn else "HIGH")
+    models_converged = (not div_warn) and (val_conf != "LOW")
+
+    liq_adv_ok = (adv60 is not None and float(adv60) >= min_adv)
+    liq_days_ok = (days_liq is not None and float(days_liq) <= max_days_liq)
+    ff_ok = True if (free_float_pct is None) else (float(free_float_pct) >= min_ff * 100.0 if float(free_float_pct) > 1.0 else float(free_float_pct) >= min_ff)
+    liquidity_ok = bool(liq_adv_ok and liq_days_ok and ff_ok)
+
+    checks = {
+        "verified_fresh_filings": verified_fresh,
+        "accounting_gates_passed": accounting_ok,
+        "price_fresh": px_fresh,
+        "valuation_models_converged": models_converged,
+        "liquidity_passed": liquidity_ok,
+        "shariah_determinable": bool(shariah_present),
+    }
+
+    reasons: List[str] = []
+    risk_flags: List[str] = []
+    if not verified_fresh:
+        reasons.append(f"Valuation status is {val_status} (requires VERIFIED fresh filings)")
+        risk_flags.append("STALE_OR_UNVERIFIED_DATA")
+    if not px_fresh:
+        reasons.append(f"Price date stale (> {max_px_stale} days behind latest exchange session)")
+        risk_flags.append("STALE_PRICE")
+    if not models_converged:
+        reasons.append("Valuation models diverge >50% (confidence marked LOW)")
+        risk_flags.append("MODEL_DIVERGENCE")
+    if not liq_adv_ok:
+        adv_m = f"PKR {adv60/1e6:.1f}M" if adv60 is not None else "N/A"
+        reasons.append(f"60d avg daily traded value ({adv_m}) below PKR {min_adv/1e6:.0f}M liquidity gate")
+        risk_flags.append("LOW_LIQUIDITY")
+    elif not liq_days_ok:
+        reasons.append(f"Days to liquidate PKR 5M position ({days_liq}d) exceeds {max_days_liq:.0f}d cap")
+        risk_flags.append("LIQUIDITY_IMPACT")
+    if not ff_ok:
+        reasons.append(f"Free float ({free_float_pct}%) below {min_ff*100:.0f}% threshold")
+        risk_flags.append("LOW_FREE_FLOAT")
+    if not shariah_present:
+        reasons.append("KMI-30 Shariah compliance status not determinable")
+        risk_flags.append("SHARIAH_INDETERMINATE")
+
+    cd_hc = contract.get("circular_debt_haircut_per_share") or 0.0
+    if cd_hc and float(cd_hc) > 0:
+        risk_flags.append("CIRCULAR_DEBT_EXPOSURE")
+
+    if val_status == "INSUFFICIENT_VERIFIED_DATA" or not contract.get("available"):
+        status = "INSUFFICIENT_VERIFIED_DATA"
+    elif all(checks.values()):
+        status = "TRADE_READY"
+    else:
+        status = "RESEARCH_ONLY"
+
+    return {
+        "status": status,
+        "checks": checks,
+        "reasons": reasons,
+        "risk_flags": risk_flags,
+        "adv_60d_pkr": adv60,
+        "days_to_liquidate_5m_at_10pct_adv": days_liq,
+        "annualized_volatility": risk_stock.get("annualized_volatility"),
+        "max_drawdown_1y": risk_stock.get("max_drawdown_1y"),
+        "cvar_95_daily": risk_stock.get("cvar_95_daily"),
+        "disclaimer": "Decision-support research terminal only — not investment advice; no guaranteed returns.",
+    }
+
 
 def parse_params_json(raw: Optional[str]) -> Dict[str, Any]:
     if not raw:
@@ -865,4 +1012,5 @@ __all__ = [
     "parse_params_json",
     "derive_statement_validation_status",
     "extract_composite_contract",
+    "evaluate_trade_readiness",
 ]

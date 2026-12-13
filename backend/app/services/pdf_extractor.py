@@ -122,6 +122,22 @@ PL_EXACT_AND_PRIORITY: List[Tuple[str, str]] = [
     ("finance cost", "finance_cost"),
     ("finance charges", "finance_cost"),
     ("financial charges", "finance_cost"),
+    # Equity-method associate / JV share (must be tracked separately from core operating profit)
+    ("share of profit - joint ventures and associates", "share_of_profit_associates"),
+    ("share of profit – joint ventures and associates", "share_of_profit_associates"),
+    ("share of profit from associates and joint ventures", "share_of_profit_associates"),
+    ("share of profit of associates and joint ventures", "share_of_profit_associates"),
+    ("share of profit/(loss) of associates", "share_of_profit_associates"),
+    ("share of profit / (loss) of associates", "share_of_profit_associates"),
+    ("share of profit of associates", "share_of_profit_associates"),
+    ("share of profit from associates", "share_of_profit_associates"),
+    ("share of profit of equity accounted", "share_of_profit_associates"),
+    ("share of profit from equity accounted", "share_of_profit_associates"),
+    ("share of profit in associates", "share_of_profit_associates"),
+    ("share of results of associates", "share_of_profit_associates"),
+    ("share of net profit of associates", "share_of_profit_associates"),
+    ("share of profit from joint ventures", "share_of_profit_associates"),
+    ("share of profit of joint ventures", "share_of_profit_associates"),
     # ICAP Levy / Final Tax separation (FY2024+ IAS 12 / IFRIC 21)
     ("profit before levy and taxation", "profit_before_levy_and_tax"),
     ("profit/(loss) before levy and taxation", "profit_before_levy_and_tax"),
@@ -484,7 +500,8 @@ def sha256_file(path: str) -> str:
 
 
 _SCALE_THOUSAND_RE = re.compile(
-    r"(?:rs\.?|pkr|rupees?)?\s*(?:in\s+)?['\"‘’]?\s*(?:thousands?|'000'|‘000’|000s|\(000\)|‘000|\('000\)|000\)|'000)",
+    r"(?:rs\.?|pkr|rupees?)?\s*(?:in\s+)?['\"‘’]?\s*(?:th[ao]usands?|'000'|‘000’|000s|\(000\)|‘000|\('000\)|000\)|'000)"
+    r"|(?:rs\.?|pkr|rupees?)\s+in\s+000\b",
     re.IGNORECASE,
 )
 _SCALE_MILLION_HEADER_RE = re.compile(
@@ -864,6 +881,9 @@ def _map_label(label: str, stmt_type: str, bs_section: Optional[str] = None, all
         if stmt_type == "PL" and code == "levy_final_tax":
             if any(bad in norm for bad in ("trade discount", "sales tax", "excise", "price differential", "duties", "rebate", "commission", "petroleum development")):
                 return False
+        if stmt_type == "PL" and code == "share_of_profit_associates":
+            if "other comprehensive" in norm or "reclassified" in norm:
+                return False
         if stmt_type == "PL" and code == "profit_after_tax":
             if any(bad in norm for bad in ("share of", "equity method", "associate", "joint venture", "other comprehensive")):
                 return False
@@ -871,10 +891,11 @@ def _map_label(label: str, stmt_type: str, bs_section: Optional[str] = None, all
             if any(
                 bad in norm
                 for bad in (
-                    "capitalised", "capitalized", "government grant", "deferred income",
+                    "capitalised", "capitalized", "government grant", "deferred grant", "deferred income",
                     "deferred credit", "deferred revenue", "rate of", "%", "useful li",
                     "policy", "pakistani rupee", "exchange", "loan", "lease liability",
                     "unwinding", "discount", "amortized cost", "amortised cost",
+                    "earning before", "earnings before", "ebitda",
                 )
             ):
                 return False
@@ -1193,9 +1214,10 @@ def extract_statement_pages_from_rows(
     items_by_year: Dict[Any, List[ExtractedLineItem]] = {k: [] for k in slot_keys}
     seen_by_year: Dict[Any, set[str]] = {k: set() for k in slot_keys}
 
-    # Buffers for label-less BS subtotals & multi-line CF depreciation/amortisation summing
+    # Buffers for label-less BS/PL subtotals & multi-line CF depreciation/amortisation summing
     equity_subtotals: Dict[Any, List[Tuple[int, float, str, Optional[float], Optional[str], List[float]]]] = {k: [] for k in slot_keys}
     liab_subtotals: Dict[Any, List[Tuple[int, float, str, Optional[float], Optional[str], List[float]]]] = {k: [] for k in slot_keys}
+    pl_pre_cos_subtotals: Dict[Any, List[Tuple[int, float, str, Optional[float], Optional[str], List[float]]]] = {k: [] for k in slot_keys}
     cf_da_candidates: Dict[Any, List[Tuple[bool, ExtractedLineItem]]] = {k: [] for k in slot_keys}
     cf_past_cfo_adjustments: bool = False
 
@@ -1346,6 +1368,19 @@ def extract_statement_pages_from_rows(
                         if sk in liab_subtotals:
                             liab_subtotals[sk].append((pg_num, rv, rt, pv, rsn, bbox))
                     continue
+
+        # Capture label-less PL subtotal rows between Revenue and Cost of Sales (e.g. LUCK FY2023 Net Revenue)
+        if (
+            stmt_type == "PL"
+            and not concept
+            and not label
+            and "turnover_net" in seen_by_year[default_key]
+            and "cost_of_sales" not in seen_by_year[default_key]
+        ):
+            for sk, (rv, rt, pv, rsn) in vals_by_yr.items():
+                if sk in pl_pre_cos_subtotals:
+                    pl_pre_cos_subtotals[sk].append((pg_num, rv, rt, pv, rsn, bbox))
+            continue
 
         # Handle label-less PL Operating Profit subtotal immediately after opex (e.g. FFC p. 430)
         if stmt_type == "PL" and not concept and not label and last_pl_label_was_opex and "operating_profit_ebit" not in seen_by_year[default_key]:
@@ -1531,6 +1566,43 @@ def extract_statement_pages_from_rows(
         if len(items) < 2:
             continue
         vals = {it.concept_code: it for it in items}
+
+        # PL verbatim unlabeled Net Revenue subtotal rescue (e.g. LUCK FY2023 p.282 where "Revenue" is Gross
+        # before "Less: Sales tax / Rebates" and true Net Revenue sits on an unlabeled subtotal row above Cost of sales)
+        if stmt_type == "PL" and pl_pre_cos_subtotals.get(sk):
+            rev_it = vals.get("turnover_net")
+            cos_it = vals.get("cost_of_sales")
+            gp_it = vals.get("gross_profit")
+            stx_it = vals.get("sales_tax_excise")
+            if rev_it and cos_it and gp_it and stx_it and not re.search(r"\bnet\b", rev_it.raw_label.lower()):
+                gp_v = gp_it.reported_value
+                cos_abs = abs(cos_it.reported_value)
+                cur_gap = abs((rev_it.reported_value - cos_abs) - gp_v)
+                if cur_gap > max(10.0, abs(gp_v) * 0.015):
+                    for pg_n, rv, rt, pv, rsn, bx in pl_pre_cos_subtotals[sk]:
+                        cand_v = pv if pv is not None else rv
+                        if cand_v > 0 and abs((cand_v - cos_abs) - gp_v) <= max(10.0, abs(gp_v) * 0.005):
+                            if "turnover_gross" not in vals:
+                                rev_it.concept_code = "turnover_gross"
+                                vals["turnover_gross"] = rev_it
+                            else:
+                                items.remove(rev_it)
+                            net_li = ExtractedLineItem(
+                                concept_code="turnover_net",
+                                raw_label="Net Revenue (Unlabeled Subtotal)",
+                                reported_value=rv,
+                                page_number=pg_n,
+                                statement_type="PL",
+                                fiscal_year=yr,
+                                is_comparative=is_comp,
+                                bbox=bx,
+                                raw_value_text=rt,
+                                proposed_value=pv,
+                                correction_reason=rsn,
+                            )
+                            items.append(net_li)
+                            vals["turnover_net"] = net_li
+                            break
 
         # Derive total_assets / total_liabilities / total_equity from subtotals when unlabelled
         if stmt_type == "BS":

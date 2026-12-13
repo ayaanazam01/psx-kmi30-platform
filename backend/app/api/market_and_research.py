@@ -29,6 +29,7 @@ from backend.app.core import (
     Sector,
     ShariahScreening,
     ValuationRun,
+    evaluate_trade_readiness,
     extract_composite_contract,
     get_db,
 )
@@ -112,6 +113,13 @@ def get_universe(db: Session = Depends(get_db)) -> Dict[str, Any]:
         })
 
         contract = extract_composite_contract(db, comp.id, val, latest_price_pkr=comp.latest_price_pkr)
+        tr_eval = evaluate_trade_readiness(
+            ticker=comp.ticker,
+            contract=contract,
+            shariah_present=sh is not None,
+            latest_price_date=comp.latest_price_date,
+            free_float_pct=comp.free_float_pct,
+        )
         items.append({
             "ticker": comp.ticker,
             "name": comp.name,
@@ -127,6 +135,10 @@ def get_universe(db: Session = Depends(get_db)) -> Dict[str, Any]:
             "years_covered": stmt_yrs,
             "statement_validation_status": contract["statement_validation_status"],
             "valuation_status": contract["valuation_status"],
+            "base_period": contract["base_period"],
+            "trade_readiness_status": tr_eval["status"],
+            "trade_readiness_reasons": tr_eval["reasons"],
+            "risk_flags": tr_eval["risk_flags"],
             "fiscal_year_used": contract["fiscal_year_used"],
             "fair_value": contract["fair_value"],
             "upside_pct": contract["upside_pct"],
@@ -417,6 +429,13 @@ def screen_universe(
         if min_roe is not None and (roe_val is None or roe_val < min_roe):
             continue
 
+        tr_scr = evaluate_trade_readiness(
+            ticker=comp.ticker,
+            contract=contract,
+            shariah_present=sh is not None,
+            latest_price_date=comp.latest_price_date,
+            free_float_pct=comp.free_float_pct,
+        )
         items.append({
             "ticker": comp.ticker,
             "name": comp.name,
@@ -427,6 +446,10 @@ def screen_universe(
             "psx_pe_ttm": comp.psx_pe_ttm,
             "statement_validation_status": contract["statement_validation_status"],
             "valuation_status": contract["valuation_status"],
+            "base_period": contract["base_period"],
+            "trade_readiness_status": tr_scr["status"],
+            "trade_readiness_reasons": tr_scr["reasons"],
+            "risk_flags": tr_scr["risk_flags"],
             "fiscal_year_used": contract["fiscal_year_used"],
             "fair_value": contract["fair_value"],
             "upside_pct": contract["upside_pct"],
@@ -608,12 +631,27 @@ def compare_companies(
 # --- ML Research, Data Quality & Report Downloads ---
 
 ML_RESULTS_PATH = ROOT_DIR / "data/processed/ml_experiment_results.json"
+RISK_ANALYTICS_PATH = ROOT_DIR / "data/processed/risk_analytics.json"
 
 ml_router = APIRouter(prefix="/api/v1/ml", tags=["ml_research"])
 
 
 @ml_router.get("/experiments")
 def get_ml_experiments(db: Session = Depends(get_db)) -> Dict[str, Any]:
+    ml_json: Dict[str, Any] = {}
+    if ML_RESULTS_PATH.exists():
+        try:
+            ml_json = json.loads(ML_RESULTS_PATH.read_text(encoding="utf-8"))
+        except Exception:
+            ml_json = {}
+    risk_json: Dict[str, Any] = {}
+    if RISK_ANALYTICS_PATH.exists():
+        try:
+            risk_json = json.loads(RISK_ANALYTICS_PATH.read_text(encoding="utf-8"))
+        except Exception:
+            risk_json = {}
+    json_by_model = {m.get("model_name"): m for m in (ml_json.get("models") or []) if isinstance(m, dict)}
+
     runs = db.query(MLExperimentRun).order_by(MLExperimentRun.id.asc()).all()
     if runs:
         baselines = json.loads(runs[0].baselines_json) if runs[0].baselines_json else {}
@@ -621,6 +659,10 @@ def get_ml_experiments(db: Session = Depends(get_db)) -> Dict[str, Any]:
             "count": len(runs),
             "any_model_beats_baseline": any(r.beats_baseline for r in runs),
             "all_null_results": all(r.null_result for r in runs),
+            "ml_promotion_status": ml_json.get("ml_promotion_status", "EXPLORATORY" if any((r.mean_spearman_ic or 0) > 0 for r in runs) else "DISABLED"),
+            "promotion_gate_config": ml_json.get("promotion_gate_config"),
+            "survivorship_caveat": ml_json.get("survivorship_caveat"),
+            "risk_analytics": risk_json or None,
             "baselines": baselines,
             "experiments": [
                 {
@@ -633,6 +675,10 @@ def get_ml_experiments(db: Session = Depends(get_db)) -> Dict[str, Any]:
                     "n_folds": r.n_folds,
                     "mean_spearman_ic": r.mean_spearman_ic,
                     "ic_ir": r.ic_ir,
+                    "hac_t_stat": json_by_model.get(r.model_name, {}).get("hac_t_stat"),
+                    "deflated_sharpe_prob": json_by_model.get(r.model_name, {}).get("deflated_sharpe_prob"),
+                    "subperiod_ic": json_by_model.get(r.model_name, {}).get("subperiod_ic"),
+                    "promotion_status": json_by_model.get(r.model_name, {}).get("promotion_status", "DISABLED" if r.null_result else "VALIDATED"),
                     "oos_rmse": r.oos_rmse,
                     "oos_sharpe_net": r.oos_sharpe_net,
                     "beats_baseline": r.beats_baseline,
@@ -646,12 +692,10 @@ def get_ml_experiments(db: Session = Depends(get_db)) -> Dict[str, Any]:
             ],
         }
 
-    if ML_RESULTS_PATH.exists():
-        try:
-            return json.loads(ML_RESULTS_PATH.read_text(encoding="utf-8"))
-        except Exception:
-            pass
-    return {"count": 0, "experiments": [], "all_null_results": True}
+    if ml_json:
+        ml_json["risk_analytics"] = risk_json or None
+        return ml_json
+    return {"count": 0, "experiments": [], "all_null_results": True, "ml_promotion_status": "DISABLED"}
 
 # --- Data Quality ---
 

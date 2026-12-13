@@ -1,0 +1,51 @@
+{
+  "schema_version": "1.0.0",
+  "active_methodology_id": "KMI30_PSX_MEEZAN_V2024",
+  "methodologies": [
+    {
+      "methodology_id": "KMI30_PSX_MEEZAN_V2024",
+      "name": "PSX-KMI-30 & KMI All Share Shariah Screening Criteria",
+      "authority": "Pakistan Stock Exchange (PSX) & Meezan Bank Limited (Shariah Supervisory Board)",
+      "version": "2024.1 (Active 2024-2026)",
+      "effective_date": "2024-01-01",
+      "source_url": "https://www.psx.com.pk/psx/product-and-services/indices/kmi-30-index",
+      "secondary_source_url": "https://www.almeezangroup.com/investor-education/shariah-methodology/",
+      "thresholds": {
+        "max_interest_bearing_debt_to_assets": 0.37,
+        "max_non_compliant_investments_to_assets": 0.33,
+        "max_non_compliant_income_to_revenue": 0.05,
+        "min_illiquid_assets_to_total_assets": 0.25,
+        "require_market_price_gte_net_liquid_assets_per_share": true
+      },
+      "definitions": {
+        "core_business": "Primary revenue-generating business must be Halal (excludes conventional banks, conventional insurance, alcohol, tobacco, gambling, pornography, pork, non-Shariah leasing/modarabas).",
+        "debt_to_assets": "Interest-Bearing Debt (conventional long-term + short-term borrowings + current maturity + conventional leases; excludes verified Islamic financing/Sukuk/Diminishing Musharakah) divided by Total Assets < 37%.",
+        "non_compliant_investments_to_assets": "Non-Shariah-compliant investments (conventional T-bills, PIBs, TFCs, interest-bearing deposits, non-compliant equities) divided by Total Assets < 33%.",
+        "non_compliant_income_to_revenue": "Non-compliant income (conventional interest income, riba deposits, incidental haram income) divided by Total Revenue (Net Turnover + Other Income) < 5%.",
+        "illiquid_assets_to_total_assets": "Illiquid Assets (Total Assets minus Cash, Bank Balances, Receivables, and Short-Term Investments; i.e., PPE + Inventory + Intangibles + Long-Term Assets) divided by Total Assets >= 25%.",
+        "net_liquid_assets_vs_price": "Market Price per Share >= Net Liquid Assets per Share, where Net Liquid Assets = (Total Assets - Illiquid Assets - Total Liabilities).",
+        "dividend_purification": "Purification Amount = Cash Dividend Received x (Non-Compliant Income / Total Revenue). Applies strictly to cash dividends; rounded only at final PKR settlement."
+      },
+      "islamic_bank_exemption": "Full-fledged Shariah-compliant Islamic banks supervised by an SBP-approved Shariah Board (e.g. MEBL) are exempt from industrial debt/illiquid-asset ratio screens."
+    },
+    {
+      "methodology_id": "KMI30_PSX_MEEZAN_V2016",
+      "name": "PSX-KMI-30 Legacy Screening Criteria (Historical Reference)",
+      "authority": "Pakistan Stock Exchange (PSX) & Al Meezan Investment Management",
+      "version": "2016.1",
+      "effective_date": "2016-01-01",
+      "source_url": "https://www.psx.com.pk/psx/product-and-services/indices/kmi-30-index",
+      "thresholds": {
+        "max_interest_bearing_debt_to_assets": 0.37,
+        "max_non_compliant_investments_to_assets": 0.33,
+        "max_non_compliant_income_to_revenue": 0.05,
+        "min_illiquid_assets_to_total_assets": 0.25,
+        "require_market_price_gte_net_liquid_assets_per_share": true
+      },
+      "definitions": {
+        "dividend_purification": "Cash Dividend x (Non-Compliant Income / Gross Revenue)."
+      },
+      "islamic_bank_exemption": "Full-fledged Islamic banks exempt from industrial asset/debt screens."
+    }
+  ]
+}

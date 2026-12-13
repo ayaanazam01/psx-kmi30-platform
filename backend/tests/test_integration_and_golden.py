@@ -23,6 +23,35 @@ def test_health_check_endpoint():
     data = r_health.json()
     assert data["status"] == "online"
     assert data["database"] == "healthy"
+    assert isinstance(data.get("db_sha256"), str) and len(data["db_sha256"]) == 64
+    assert (data.get("statements_verified") or 0) >= 2000
+    assert data.get("newest_price_date") is not None
+
+
+def test_stage5_provenance_registry_shariah_and_trade_readiness_contracts():
+    r_rat = client.get("/api/v1/ratios/LUCK?basis=CONSOLIDATED")
+    assert r_rat.status_code == 200
+    rat = r_rat.json()
+    assert "metric_registry" in rat and "shariah_methodology" in rat
+    assert rat["shariah_methodology"]["methodology_id"] == "KMI30_PSX_MEEZAN_V2024"
+    assert "CONSOLIDATED" in rat["available_bases"]
+    prof_rows = rat["categories"]["PROFITABILITY"]
+    sample_cell = next(iter(prof_rows[0]["values"].values()))
+    assert isinstance(sample_cell.get("provenance"), dict) and "sources" in sample_cell["provenance"]
+
+    r_val = client.get("/api/v1/valuation/LUCK")
+    assert r_val.status_code == 200
+    val = ValuationResponse.model_validate(r_val.json())
+    assert val.trade_readiness is not None
+    assert val.trade_readiness["status"] in ("TRADE_READY", "RESEARCH_ONLY", "INSUFFICIENT_VERIFIED_DATA")
+    assert val.epv_model is not None and val.monte_carlo is not None
+
+    r_ml = client.get("/api/v1/ml/experiments")
+    assert r_ml.status_code == 200
+    ml = r_ml.json()
+    assert ml.get("ml_promotion_status") in ("VALIDATED", "EXPLORATORY", "DISABLED")
+    assert ml.get("survivorship_caveat")
+    assert ml.get("risk_analytics") is not None
 
 
 def test_system_status_endpoint():

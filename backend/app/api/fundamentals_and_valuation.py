@@ -27,9 +27,11 @@ from backend.app.core import (
     ScenarioValuationItem,
     ValuationResponse,
     derive_statement_validation_status,
+    evaluate_trade_readiness,
     extract_composite_contract,
     parse_params_json,
 )
+from backend.app.services.fundamentals import get_metric_registry, load_shariah_methodology
 from backend.app.services.quant_research import synthesize_company_research
 from backend.app.services.valuation import (
     BANK_SECTOR_CODES,
@@ -342,6 +344,7 @@ def get_company_ratios(
             "is_applicable": r.is_applicable,
             "status_reason": r.status_reason,
             "inputs": json.loads(r.inputs_json) if r.inputs_json else None,
+            "provenance": json.loads(r.source_provenance_json) if r.source_provenance_json else None,
         }
 
     formatted_categories = {
@@ -362,6 +365,9 @@ def get_company_ratios(
         "available_bases": bases,
         "selected_basis": sel_basis,
         "years": years,
+        "as_of_price_date": comp.latest_price_date.isoformat() if comp.latest_price_date else None,
+        "metric_registry": get_metric_registry(),
+        "shariah_methodology": load_shariah_methodology(),
         "categories": formatted_categories,
         "shariah_history": [
             {
@@ -418,7 +424,7 @@ def get_shariah_universe(db: Session = Depends(get_db)) -> Dict[str, Any]:
             "price_to_nlaps_passed": sh.price_to_nlaps_passed if sh else None,
             "purification_factor": sh.purification_factor if sh else None,
         })
-    return {"count": len(items), "companies": items}
+    return {"count": len(items), "methodology": load_shariah_methodology(), "companies": items}
 
 # --- Valuation ---
 
@@ -571,6 +577,23 @@ def get_company_valuation(ticker: str, db: Session = Depends(get_db)) -> Valuati
         else None
     )
 
+    sh_exists = (
+        db.query(ShariahScreening.id)
+        .filter(ShariahScreening.company_id == comp.id)
+        .first()
+        is not None
+    )
+    from sqlalchemy import func as _sql_func
+    max_mkt_dt = db.query(_sql_func.max(Company.latest_price_date)).scalar()
+    tr_eval = evaluate_trade_readiness(
+        ticker=t,
+        contract=contract,
+        shariah_present=sh_exists,
+        latest_price_date=comp.latest_price_date,
+        free_float_pct=comp.free_float_pct,
+        reference_max_price_date=max_mkt_dt,
+    )
+
     return ValuationResponse(
         ticker=t,
         name=comp.name,
@@ -605,6 +628,12 @@ def get_company_valuation(ticker: str, db: Session = Depends(get_db)) -> Valuati
         sensitivity=sensitivity_data,
         parameters=base_params or None,
         notes=base_comp.notes if base_comp else None,
+        epv_model=base_params.get("epv_model"),
+        reverse_dcf_implied_growth=base_params.get("reverse_dcf_implied_growth"),
+        monte_carlo=base_params.get("monte_carlo"),
+        beta_bottom_up=base_params.get("beta_bottom_up"),
+        valuation_confidence=base_params.get("valuation_confidence"),
+        trade_readiness=tr_eval,
     )
 
 

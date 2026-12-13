@@ -565,11 +565,15 @@ build_all = build_universe_and_manifests
 # ---------------------------------------------------------------------------
 
 _FD_DIR = ROOT_DIR / "FINANCIAL DATASET"
-REPORTS_DIR = (_FD_DIR / "Reports") if (_FD_DIR / "Reports").exists() else (ROOT_DIR / "Reports")
+REPORTS_DIR = (
+    (_FD_DIR / "Annual_Reports")
+    if (_FD_DIR / "Annual_Reports").exists()
+    else ((_FD_DIR / "Reports") if (_FD_DIR / "Reports").exists() else (ROOT_DIR / "Reports"))
+)
 QUARTERLY_REPORTS_DIR = (
-    (_FD_DIR / "Reports_Quarterly")
-    if (_FD_DIR / "Reports_Quarterly").exists()
-    else (ROOT_DIR / "Reports_Quarterly")
+    (_FD_DIR / "Quarterly_Reports")
+    if (_FD_DIR / "Quarterly_Reports").exists()
+    else ((_FD_DIR / "Reports_Quarterly") if (_FD_DIR / "Reports_Quarterly").exists() else (ROOT_DIR / "Reports_Quarterly"))
 )
 BENCHMARKS_PATH = ROOT_DIR / "data/raw/metadata/psx_portal_financial_benchmarks.json"
 PROCESSED_DIR = ROOT_DIR / "data/processed"
@@ -1060,8 +1064,12 @@ def _run_ingestion_pass(
                 q_dir = QUARTERLY_REPORTS_DIR / ticker
                 pdf_files = sorted(q_dir.glob("*.pdf")) if q_dir.exists() else []
             else:
-                pdf_dirs = list(REPORTS_DIR.glob(f"{ticker} - *"))
-                pdf_files = sorted(pdf_dirs[0].glob("*.pdf")) if pdf_dirs else []
+                direct_dir = REPORTS_DIR / ticker
+                if direct_dir.exists():
+                    pdf_files = sorted(direct_dir.glob("*.pdf"))
+                else:
+                    pdf_dirs = list(REPORTS_DIR.glob(f"{ticker} - *"))
+                    pdf_files = sorted(pdf_dirs[0].glob("*.pdf")) if pdf_dirs else []
             bench = benchmarks.get(ticker, {})
 
             # Load existing DB statements keyed by (fiscal_year, period_key, basis, statement_type)
@@ -1308,6 +1316,36 @@ def _run_ingestion_pass(
                                         old_da.reported_value = conv_rep
                                         old_da.normalized_value_pkr = conv_pkr
                                         old_da.page_number = new_da.page_number
+                                        db.flush()
+                            # Non-destructively backfill missing share_of_profit_associates on VERIFIED PL statements
+                            if key[3] == "PL" and st.validation_status == "VERIFIED":
+                                new_assoc = next((li for li in st.line_items if li.concept_code == "share_of_profit_associates"), None)
+                                if new_assoc is not None:
+                                    old_assoc = (
+                                        db.query(FinancialLineItem)
+                                        .filter(
+                                            FinancialLineItem.statement_id == ex.id,
+                                            FinancialLineItem.concept_code == "share_of_profit_associates",
+                                        )
+                                        .first()
+                                    )
+                                    if old_assoc is None:
+                                        conv_rep = new_assoc.reported_value * (st.reporting_scale / (ex.reporting_scale or 1000.0))
+                                        conv_pkr = new_assoc.reported_value * st.reporting_scale
+                                        db.add(
+                                            FinancialLineItem(
+                                                statement_id=ex.id,
+                                                concept_code="share_of_profit_associates",
+                                                raw_label=new_assoc.raw_label[:255],
+                                                raw_value_text=new_assoc.raw_value_text,
+                                                reported_value=conv_rep,
+                                                normalized_value_pkr=conv_pkr,
+                                                page_number=new_assoc.page_number,
+                                                note_ref=new_assoc.note_ref,
+                                                is_comparative=bool(new_assoc.is_comparative),
+                                                verification_status="VERIFIED",
+                                            )
+                                        )
                                         db.flush()
                             preserved_verified_count += 1
                             continue

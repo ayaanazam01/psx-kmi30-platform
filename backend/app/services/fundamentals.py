@@ -70,15 +70,67 @@ def _get(facts: Dict[str, float], *keys: str) -> Optional[float]:
     return None
 
 
-def _derive_ebit(facts: Dict[str, float]) -> Optional[float]:
-    ebit = _get(facts, "operating_profit_ebit")
-    if ebit is not None:
-        return ebit
-    pbt = _get(facts, "profit_before_tax")
+def _derive_pbit_incl_other(facts: Dict[str, float]) -> Optional[float]:
+    """Total Pre-Interest Profit (PBIT) including Other Income and Share of Associates/JVs."""
+    pblt = _get(facts, "profit_before_levy_and_tax")
+    if pblt is None:
+        pbt = _get(facts, "profit_before_tax")
+        levy = _get(facts, "levy_final_tax")
+        pblt = (pbt + abs(levy)) if (pbt is not None and levy is not None and abs(levy) > 0) else pbt
     fin = _get(facts, "finance_cost")
-    if pbt is not None and fin is not None:
-        return pbt + abs(fin)
-    return pbt
+    if pblt is not None and fin is not None:
+        return pblt + abs(fin)
+    return pblt
+
+
+def _derive_ebit(facts: Dict[str, float]) -> Optional[float]:
+    """
+    Strict Core Operating Profit (EBIT) excluding Other Income and Share of Associates/JVs:
+    1) Explicit `operating_profit_ebit` when consistent with Gross Profit (<= GP * 1.005),
+    2) Else `Gross Profit - Core Operating Expenses (Distribution + Admin + Other OpEx)`,
+    3) Else `PBIT - max(Other Income, 0) - Share of Associates/JVs`.
+    """
+    gp = _get(facts, "gross_profit")
+    explicit_ebit = _get(facts, "operating_profit_ebit")
+    if explicit_ebit is not None and (gp is None or explicit_ebit <= gp * 1.005):
+        return explicit_ebit
+
+    if gp is not None:
+        opex_keys = ("distribution_cost", "admin_expenses", "other_operating_expenses", "operating_expenses")
+        opex_vals = [abs(facts[k]) for k in opex_keys if k in facts and facts[k] is not None]
+        if opex_vals:
+            return gp - sum(opex_vals)
+
+    pbit = _derive_pbit_incl_other(facts)
+    if pbit is not None:
+        other_inc = _get(facts, "other_operating_income") or 0.0
+        assoc = _get(facts, "share_of_profit_associates") or 0.0
+        core_derived = pbit - max(other_inc, 0.0) - assoc
+        if gp is not None and explicit_ebit is None:
+            return core_derived
+        return explicit_ebit if explicit_ebit is not None else core_derived
+    return explicit_ebit
+
+
+METRIC_REGISTRY: Dict[str, Dict[str, Any]] = {
+    "gross_margin": {"name": "Gross Profit Margin", "category": "PROFITABILITY", "unit": "RATIO", "formula": "Gross Profit / Net Revenue", "applicable": "NON_BANK", "neg_den": "null"},
+    "operating_margin": {"name": "Core Operating Margin (EBIT)", "category": "PROFITABILITY", "unit": "RATIO", "formula": "Core Operating Profit (EBIT, excl. Other Income & Associates) / Net Revenue", "applicable": "NON_BANK", "neg_den": "null"},
+    "operating_profit_incl_other_margin": {"name": "PBIT Margin (incl. Other Income & Associates)", "category": "PROFITABILITY", "unit": "RATIO", "formula": "(Profit Before Levy & Tax + Finance Cost) / Net Revenue", "applicable": "NON_BANK", "neg_den": "null"},
+    "ebitda": {"name": "EBITDA", "category": "PROFITABILITY", "unit": "PKR", "formula": "Core Operating Profit (EBIT) + Depreciation & Amortisation", "applicable": "NON_BANK", "neg_den": "n/a"},
+    "ebitda_margin": {"name": "EBITDA Margin", "category": "PROFITABILITY", "unit": "RATIO", "formula": "(Core EBIT + D&A) / Net Revenue", "applicable": "NON_BANK", "neg_den": "null"},
+    "net_margin": {"name": "Net Profit Margin", "category": "PROFITABILITY", "unit": "RATIO", "formula": "Profit After Tax / Net Revenue", "applicable": "ALL", "neg_den": "null"},
+    "roa": {"name": "Return on Average Assets (ROA)", "category": "PROFITABILITY", "unit": "RATIO", "formula": "Profit After Tax / Average Total Assets (t, t-1)", "applicable": "ALL", "neg_den": "null"},
+    "roe": {"name": "Return on Average Equity (ROE)", "category": "PROFITABILITY", "unit": "RATIO", "formula": "Profit After Tax / Average Equity (t, t-1)", "applicable": "ALL", "neg_den": "null"},
+    "roic": {"name": "Return on Invested Capital (ROIC)", "category": "PROFITABILITY", "unit": "RATIO", "formula": "Core EBIT * (1 - Effective Tax Rate) / Average Invested Capital (Equity + Debt - Cash)", "applicable": "NON_BANK", "neg_den": "null"},
+    "roce": {"name": "Return on Capital Employed (ROCE)", "category": "PROFITABILITY", "unit": "RATIO", "formula": "Core EBIT / (Total Assets - Current Liabilities)", "applicable": "NON_BANK", "neg_den": "null"},
+    "ocf_margin": {"name": "Operating Cash Flow Margin", "category": "PROFITABILITY", "unit": "RATIO", "formula": "Net Cash Flow from Operating Activities / Net Revenue", "applicable": "ALL", "neg_den": "null"},
+    "net_spread_margin": {"name": "Net Spread / Mark-up Margin", "category": "PROFITABILITY", "unit": "RATIO", "formula": "Net Spread Earned / Mark-up Earned", "applicable": "BANK_ONLY", "neg_den": "null"},
+}
+
+
+def get_metric_registry() -> Dict[str, Dict[str, Any]]:
+    """Return single source-of-truth metric formula and rule registry for API/UI rendering."""
+    return dict(METRIC_REGISTRY)
 
 
 def _derive_total_debt(facts: Dict[str, float]) -> Optional[float]:
@@ -206,7 +258,13 @@ def compute_company_year_metrics(
         v, r = _safe_div(gp, rev)
         add("gross_margin", "Gross Profit Margin", "PROFITABILITY", v, "RATIO", "Gross Profit / Net Revenue", {"gross_profit": gp, "turnover_net": rev}, True, r)
         v, r = _safe_div(ebit, rev)
-        add("operating_margin", "Operating Margin (EBIT)", "PROFITABILITY", v, "RATIO", "Operating Profit (EBIT) / Net Revenue", {"ebit": ebit, "turnover_net": rev}, True, r)
+        om_warn = r
+        if om_warn is None and ebit is not None and gp is not None and ebit > gp * 1.005:
+            om_warn = "WARNING: Derived EBIT exceeds Gross Profit — verify non-operating income separation"
+        add("operating_margin", "Operating Margin (Core EBIT)", "PROFITABILITY", v, "RATIO", "Core Operating Profit (EBIT, excl. Other Income & Associates) / Net Revenue", {"ebit": ebit, "turnover_net": rev, "gross_profit": gp}, True, om_warn)
+        pbit_incl = _derive_pbit_incl_other(facts_t)
+        v_pbit, r_pbit = _safe_div(pbit_incl, rev)
+        add("operating_profit_incl_other_margin", "PBIT Margin (incl. Other Income & Associates)", "PROFITABILITY", v_pbit, "RATIO", "(Profit Before Levy & Tax + Finance Cost) / Net Revenue", {"pbit_incl_other": pbit_incl, "other_income": _get(facts_t, "other_operating_income"), "share_of_associates": _get(facts_t, "share_of_profit_associates"), "turnover_net": rev}, True, r_pbit)
 
     v, r = _safe_div(pat, rev)
     add("net_margin", "Net Profit Margin", "PROFITABILITY", v, "RATIO", "Profit After Tax / Net Revenue", {"profit_after_tax": pat, "turnover_net": rev}, True, r)
@@ -762,6 +820,44 @@ class ShariahEvaluation:
 
     purification_factor: float
     notes: str = ""
+    methodology_id: str = "KMI30_PSX_MEEZAN_V2024"
+    methodology_name: str = "PSX-KMI-30 & KMI All Share Shariah Screening Criteria"
+    methodology_version: str = "2024.1 (Active 2024-2026)"
+    effective_date: str = "2024-01-01"
+    source_url: str = "https://www.psx.com.pk/psx/product-and-services/indices/kmi-30-index"
+    screen_statuses: Dict[str, str] = field(default_factory=dict)
+
+
+def load_shariah_methodology(methodology_id: Optional[str] = None) -> Dict[str, Any]:
+    """Load versioned, dated Shariah screening thresholds & definitions from data/raw/metadata/shariah_methodologies.json."""
+    from backend.app.core import ROOT_DIR
+    path = ROOT_DIR / "data/raw/metadata/shariah_methodologies.json"
+    if path.exists():
+        try:
+            payload = json.loads(path.read_text(encoding="utf-8"))
+            target_id = methodology_id or payload.get("active_methodology_id")
+            for m in payload.get("methodologies", []):
+                if m.get("methodology_id") == target_id:
+                    return m
+            if payload.get("methodologies"):
+                return payload["methodologies"][0]
+        except Exception:
+            pass
+    return {
+        "methodology_id": "KMI30_PSX_MEEZAN_V2024",
+        "name": "PSX-KMI-30 & KMI All Share Shariah Screening Criteria",
+        "authority": "Pakistan Stock Exchange (PSX) & Meezan Bank Limited",
+        "version": "2024.1",
+        "effective_date": "2024-01-01",
+        "source_url": "https://www.psx.com.pk/psx/product-and-services/indices/kmi-30-index",
+        "thresholds": {
+            "max_interest_bearing_debt_to_assets": 0.37,
+            "max_non_compliant_investments_to_assets": 0.33,
+            "max_non_compliant_income_to_revenue": 0.05,
+            "min_illiquid_assets_to_total_assets": 0.25,
+            "require_market_price_gte_net_liquid_assets_per_share": True,
+        },
+    }
 
 
 def evaluate_kmi30_compliance(
@@ -776,48 +872,71 @@ def evaluate_kmi30_compliance(
     illiquid_assets: Optional[float] = None,
     shares_outstanding: Optional[float] = None,
     market_price: Optional[float] = None,
+    methodology_id: Optional[str] = None,
 ) -> ShariahEvaluation:
     """
-    Deterministic evaluation of all 6 KMI-30 Shariah compliance tests.
+    Deterministic evaluation of all 6 KMI-30 Shariah compliance tests using versioned methodology data.
     """
+    meth = load_shariah_methodology(methodology_id)
+    th = meth.get("thresholds", {})
+    max_debt = float(th.get("max_interest_bearing_debt_to_assets", 0.37))
+    max_inv = float(th.get("max_non_compliant_investments_to_assets", 0.33))
+    max_inc = float(th.get("max_non_compliant_income_to_revenue", 0.05))
+    min_illiq = float(th.get("min_illiquid_assets_to_total_assets", 0.25))
+
     core_ok = sector_code not in NON_HALAL_SECTORS
+    has_ta = total_assets is not None and total_assets > 0
+    has_rev = gross_revenue is not None and gross_revenue > 0
+    ta = total_assets if has_ta else 1.0
+    rev = gross_revenue if has_rev else 1.0
 
-    ta = total_assets if total_assets > 0 else 1.0
-    rev = gross_revenue if gross_revenue > 0 else 1.0
-
-    # Note: Meezan Bank (MEBL) is a licensed full-fledged Islamic Commercial Bank;
-    # industrial debt/illiquid-asset screens are adapted under Islamic banking rules
-    # (Meezan Shariah Supervisory Board certified).
     is_islamic_bank = ticker.upper() in ISLAMIC_BANK_TICKERS
 
     debt_ratio = max(0.0, interest_bearing_debt) / ta
-    debt_ok = True if is_islamic_bank else (debt_ratio < 0.37)
+    debt_ok = True if is_islamic_bank else (has_ta and debt_ratio < max_debt)
 
     inv_ratio = max(0.0, non_compliant_investments) / ta
-    inv_ok = True if is_islamic_bank else (inv_ratio < 0.33)
+    inv_ok = True if is_islamic_bank else (has_ta and inv_ratio < max_inv)
 
     inc_ratio = max(0.0, non_compliant_income) / rev
-    inc_ok = True if is_islamic_bank else (inc_ratio < 0.05)
+    inc_ok = True if is_islamic_bank else (has_rev and inc_ratio < max_inc)
 
+    has_illiq = illiquid_assets is not None
     if illiquid_assets is None:
         illiquid_assets = 0.0
     illiquid_ratio = max(0.0, illiquid_assets) / ta
-    illiquid_ok = True if is_islamic_bank else (illiquid_ratio > 0.25)
+    illiquid_ok = True if is_islamic_bank else (has_ta and has_illiq and illiquid_ratio >= min_illiq)
 
     nlaps: Optional[float] = None
     nlaps_ok = True
-    if shares_outstanding and shares_outstanding > 0:
+    nlaps_status = "PASS"
+    if shares_outstanding and shares_outstanding > 0 and has_ta:
         net_liquid = total_assets - illiquid_assets - total_liabilities
         nlaps = net_liquid / shares_outstanding
         if market_price is not None and market_price > 0 and not is_islamic_bank:
-            nlaps_ok = market_price > nlaps
+            nlaps_ok = market_price >= nlaps
+            nlaps_status = "PASS" if nlaps_ok else "FAIL"
+        elif not is_islamic_bank and (market_price is None or market_price <= 0):
+            nlaps_status = "INSUFFICIENT_DATA"
+    elif not is_islamic_bank:
+        nlaps_status = "INSUFFICIENT_DATA"
+
+    statuses = {
+        "core_business": "PASS" if core_ok else "FAIL",
+        "debt_to_assets": "PASS" if debt_ok else ("INSUFFICIENT_DATA" if not has_ta else "FAIL"),
+        "non_compliant_investments": "PASS" if inv_ok else ("INSUFFICIENT_DATA" if not has_ta else "FAIL"),
+        "non_compliant_income": "PASS" if inc_ok else ("INSUFFICIENT_DATA" if not has_rev else "FAIL"),
+        "illiquid_assets": "PASS" if illiquid_ok else ("INSUFFICIENT_DATA" if not (has_ta and has_illiq) else "FAIL"),
+        "price_vs_nlaps": "PASS" if is_islamic_bank else nlaps_status,
+    }
 
     overall = all([core_ok, debt_ok, inv_ok, inc_ok, illiquid_ok, nlaps_ok])
     purification = round(inc_ratio, 6) if (inc_ratio > 0 and not is_islamic_bank) else 0.0
+    meth_tag = f"{meth.get('name')} v{meth.get('version')} (effective {meth.get('effective_date')})"
     notes = (
-        "Full-fledged Islamic Commercial Bank supervised by Shariah Board; industrial balance-sheet debt/illiquid screens not applied as conventional debt."
+        f"Full-fledged Islamic Commercial Bank supervised by Shariah Board ({meth_tag}); industrial balance-sheet debt/illiquid screens not applied as conventional debt."
         if is_islamic_bank
-        else "Evaluated using 6 Meezan Bank / PSX KMI-30 Technical Committee quantitative screens."
+        else f"Evaluated under {meth_tag} [Debt<{max_debt*100:.0f}%, Inv<{max_inv*100:.0f}%, Inc<{max_inc*100:.0f}%, Illiq>={min_illiq*100:.0f}%, Px>=NLAPS]."
     )
 
     return ShariahEvaluation(
@@ -842,6 +961,12 @@ def evaluate_kmi30_compliance(
         price_to_nlaps_passed=nlaps_ok,
         purification_factor=purification,
         notes=notes,
+        methodology_id=meth.get("methodology_id", "KMI30_PSX_MEEZAN_V2024"),
+        methodology_name=meth.get("name", ""),
+        methodology_version=meth.get("version", ""),
+        effective_date=meth.get("effective_date", ""),
+        source_url=meth.get("source_url", ""),
+        screen_statuses=statuses,
     )
 
 
@@ -964,7 +1089,18 @@ def _build_facts_by_year_and_basis(
         )
     )
     by_basis: Dict[str, Dict[int, Dict[str, Any]]] = defaultdict(
-        lambda: defaultdict(lambda: {"facts": {}, "sources": set(), "period_end": None, "best_rank": {}})
+        lambda: defaultdict(
+            lambda: {
+                "facts": {},
+                "sources": set(),
+                "period_end": None,
+                "publication_date": None,
+                "statement_statuses": {},
+                "reporting_scales": {},
+                "concept_provenance": {},
+                "best_rank": {},
+            }
+        )
     )
     for st in stmts:
         st_rank = status_rank.get((st.validation_status or "").upper(), 0)
@@ -979,6 +1115,12 @@ def _build_facts_by_year_and_basis(
         bucket["sources"].add(st.source_file_name)
         if bucket["period_end"] is None or st.period_end_date > bucket["period_end"]:
             bucket["period_end"] = st.period_end_date
+        pub_dt = getattr(st, "publication_date", None) or st.filing_date
+        if pub_dt and (bucket["publication_date"] is None or pub_dt > bucket["publication_date"]):
+            bucket["publication_date"] = pub_dt
+        if st.statement_type not in bucket["statement_statuses"] or st_rank > status_rank.get(bucket["statement_statuses"][st.statement_type], 0):
+            bucket["statement_statuses"][st.statement_type] = st.validation_status
+            bucket["reporting_scales"][st.statement_type] = float(st.reporting_scale or 1000.0)
         for li in items:
             code = li.concept_code
             val = float(li.normalized_value_pkr)
@@ -990,6 +1132,17 @@ def _build_facts_by_year_and_basis(
             if code not in bucket["facts"] or st_rank > prev_rk or (st_rank == prev_rk and not li.is_comparative):
                 bucket["facts"][code] = val
                 bucket["best_rank"][code] = st_rank
+                bucket["concept_provenance"][code] = {
+                    "source_file": st.source_file_name,
+                    "source_sha256": st.source_doc_sha256,
+                    "page_number": li.page_number,
+                    "raw_label": li.raw_label,
+                    "reported_value": li.reported_value,
+                    "reporting_scale": float(st.reporting_scale or 1000.0),
+                    "validation_status": st.validation_status,
+                    "extraction_method": st.extraction_method,
+                    "bbox": json.loads(li.bbox_json) if getattr(li, "bbox_json", None) else None,
+                }
 
     for basis_map in by_basis.values():
         for bucket in basis_map.values():
@@ -1075,6 +1228,10 @@ def run_fundamentals_persistence(tickers: Optional[List[str]] = None) -> Dict[st
                         "sources": sorted(year_map[yr]["sources"]),
                         "basis": basis,
                         "fiscal_year": yr,
+                        "period_end_date": year_map[yr]["period_end"].isoformat() if year_map[yr]["period_end"] else None,
+                        "publication_date": year_map[yr]["publication_date"].isoformat() if year_map[yr]["publication_date"] else None,
+                        "statement_statuses": year_map[yr]["statement_statuses"],
+                        "reporting_scales": year_map[yr]["reporting_scales"],
                     }
                     cash_dps = dps_by_year.get(yr) if dps_by_year.get(yr, 0.0) > 0 else None
 

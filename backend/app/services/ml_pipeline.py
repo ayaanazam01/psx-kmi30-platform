@@ -29,7 +29,8 @@ from typing import Any, Dict, List, Optional, Tuple
 import numpy as np
 import pandas as pd
 import xgboost as xgb
-from scipy.stats import spearmanr
+from scipy.stats import norm, spearmanr
+from sklearn.covariance import LedoitWolf
 from sklearn.ensemble import RandomForestRegressor
 from sklearn.impute import SimpleImputer
 from sklearn.inspection import permutation_importance
@@ -48,11 +49,63 @@ logger = logging.getLogger(__name__)
 from backend.app.core import ROOT_DIR as _ROOT_DIR
 ML_RESULTS_PATH = _ROOT_DIR / "data/processed/ml_experiment_results.json"
 
-ROUND_TRIP_TX_COST = 0.0035  # 35 bps Pakistan equity brokerage + CDC/CGT/slippage proxy
+ROUND_TRIP_TX_COST = 0.00375  # 37.5 bps verified PSX brokerage + sales tax + CDC/SECP explicit round-trip cost
 EMBARGO_DAYS = 45
+PUBLICATION_SAFE_LAG_DAYS = 2  # Eliminates same-day after-hours PUCARS look-ahead leakage
 FORWARD_TRADING_DAYS = 63
 HORIZON_CALENDAR_PURGE_DAYS = 95
 ANNUAL_PERIOD_TYPES = {"FY", "ANNUAL"}
+RISK_ANALYTICS_PATH = _ROOT_DIR / "data/processed/risk_analytics.json"
+
+PROMOTION_GATE_CONFIG = {
+    "min_samples": 80,
+    "min_hac_t_stat": 2.0,
+    "min_deflated_sharpe_prob": 0.95,
+    "require_beat_all_baselines_net_of_costs": True,
+    "require_positive_subperiod_ic": True,
+    "survivorship_caveat": (
+        "Evaluated on the 30 current KMI-30 constituents (see data/raw/metadata/KMI30_HISTORICAL_MEMBERSHIP.csv "
+        "for 2020-2026 official PSX recompositions). Historical backtest results carry survivorship bias and are "
+        "STRICTLY RESEARCH / DECISION-SUPPORT ONLY."
+    ),
+}
+
+
+def _hac_newey_west_tstat(series: List[float], max_lag: int = 2) -> float:
+    """Compute Newey-West HAC t-statistic for mean(series) != 0 controlling for overlapping-fold autocorrelation."""
+    n = len(series)
+    if n < 3:
+        return 0.0
+    arr = np.asarray(series, dtype=float)
+    mean_v = float(arr.mean())
+    d = arr - mean_v
+    gamma0 = float(np.dot(d, d) / n)
+    var_hac = gamma0
+    L = min(max_lag, n - 1)
+    for lag in range(1, L + 1):
+        w = 1.0 - lag / (L + 1.0)
+        cov_l = float(np.dot(d[lag:], d[:-lag]) / n)
+        var_hac += 2.0 * w * cov_l
+    if var_hac <= 1e-12:
+        return 0.0
+    se = math.sqrt(var_hac / n)
+    return round(float(mean_v / se), 4)
+
+
+def _deflated_sharpe_probability(sharpe_annual: float, n_obs: int, n_trials: int = 4) -> float:
+    """Bailey & Lopez de Prado (2014) Deflated Sharpe Ratio probability adjusting for multiple model testing."""
+    if n_obs < 4 or sharpe_annual is None:
+        return 0.0
+    sr_period = sharpe_annual / math.sqrt(4.0)
+    # Expected maximum SR under null across n_trials independent strategies
+    euler_gamma = 0.5772156649
+    sr_star = math.sqrt(max(1e-9, 1.0 / (n_obs - 1))) * (
+        (1.0 - euler_gamma) * norm.ppf(1.0 - 1.0 / max(2, n_trials))
+        + euler_gamma * norm.ppf(1.0 - 1.0 / (max(2, n_trials) * math.e))
+    )
+    se_sr = math.sqrt((1.0 + 0.5 * sr_period ** 2) / max(1, n_obs - 1))
+    z = (sr_period - sr_star) / max(se_sr, 1e-9)
+    return round(float(norm.cdf(z)), 4)
 
 FEATURE_COLUMNS = [
     "earnings_yield",
@@ -255,10 +308,11 @@ def build_point_in_time_panel(db) -> pd.DataFrame:
             win_rets = df_p.loc[max(0, sig_idx - 126):sig_idx, "adj_close"].pct_change().dropna()
             vol_6m = float(win_rets.std() * math.sqrt(252)) if len(win_rets) >= 30 else None
 
-            # Anti-lookahead: ONLY statements with (publication_date or filing_date) <= sig_date
-            eligible_ann = [s for s in annual_snapshots.get(comp.id, []) if s["filing_date"] <= sig_date]
-            eligible_int = [s for s in interim_snapshots.get(comp.id, []) if s["filing_date"] <= sig_date]
-            eligible_bs = [s for s in bs_snapshots.get(comp.id, []) if s["avail_date"] <= sig_date]
+            # Anti-lookahead: ONLY statements published at least PUBLICATION_SAFE_LAG_DAYS BEFORE sig_date
+            pub_cutoff = sig_date - dt.timedelta(days=PUBLICATION_SAFE_LAG_DAYS)
+            eligible_ann = [s for s in annual_snapshots.get(comp.id, []) if s["filing_date"] <= pub_cutoff]
+            eligible_int = [s for s in interim_snapshots.get(comp.id, []) if s["filing_date"] <= pub_cutoff]
+            eligible_bs = [s for s in bs_snapshots.get(comp.id, []) if s["avail_date"] <= pub_cutoff]
             if not eligible_ann and not eligible_bs:
                 continue
             if not eligible_ann:
@@ -293,7 +347,8 @@ def build_point_in_time_panel(db) -> pd.DataFrame:
 
             flow_facts = ttm_facts if ttm_facts is not None else facts
             shares = comp.shares_outstanding
-            mcap_at_t = (px_sig_unadj * shares) if (shares and shares > 0) else None
+            # Use split/bonus-adjusted price with current post-split share count to eliminate historical split look-ahead distortion
+            mcap_at_t = (px_sig_adj * shares) if (shares and shares > 0) else None
             pat = flow_facts.get("profit_attributable_owners") or flow_facts.get("profit_after_tax")
             te = latest_bs.get("total_equity")
             rev = flow_facts.get("turnover_net") or flow_facts.get("total_bank_income")
@@ -537,11 +592,17 @@ def run_ml_research_pipeline() -> Dict[str, Any]:
         ew_sharpe = round(float((ew_rets.mean() / ew_rets.std(ddof=1)) * math.sqrt(4.0)), 4) if (len(ew_rets) >= 3 and ew_rets.std() > 1e-9) else 0.0
         mom_sharpe = _evaluate_long_top_tercile(df_oos_base, "momentum_12m")
         ey_sharpe = _evaluate_long_top_tercile(df_oos_base, "earnings_yield")
+        df_oos_base["qv_composite"] = (
+            df_oos_base.groupby("signal_date")["earnings_yield"].rank(pct=True).fillna(0.5) * 0.5
+            + df_oos_base.groupby("signal_date")["roe"].rank(pct=True).fillna(0.5) * 0.5
+        )
+        qv_sharpe = _evaluate_long_top_tercile(df_oos_base, "qv_composite")
 
         baselines = {
             "Equal_Weight_KMI30": {"oos_sharpe_net": ew_sharpe},
             "Momentum_12M_Baseline": {"oos_sharpe_net": mom_sharpe},
             "Earnings_Yield_Baseline": {"oos_sharpe_net": ey_sharpe},
+            "Quality_Value_Composite_Baseline": {"oos_sharpe_net": qv_sharpe},
         }
         best_baseline_sharpe = max(v["oos_sharpe_net"] or -99.0 for v in baselines.values())
 
@@ -653,22 +714,33 @@ def run_ml_research_pipeline() -> Dict[str, Any]:
                     except Exception:
                         shap_imp = {}
 
-            # Strict empirical bar: must have >=80 samples, positive IC & IC_IR >= 0.30, AND beat ALL 3 baselines net of 35 bps costs
+            # Stage 6 Promotion Gate: HAC Newey-West t-stat > 2.0, DSR >= 0.95, sub-period IC stability, AND beat all baselines net of PSX tx costs
+            hac_t = _hac_newey_west_tstat(ics)
+            dsr_prob = _deflated_sharpe_probability(sharpe_net or 0.0, len(ics), n_trials=len(model_specs))
+            mid_k = max(1, len(ics) // 2)
+            sub1_ic = float(np.mean(ics[:mid_k])) if ics[:mid_k] else 0.0
+            sub2_ic = float(np.mean(ics[mid_k:])) if ics[mid_k:] else 0.0
+            subperiod_stable = (sub1_ic > 0.0 and sub2_ic > 0.0)
+
             beats = bool(
-                len(panel) >= 80
-                and mean_ic > 0.04
-                and ic_ir >= 0.30
+                len(panel) >= PROMOTION_GATE_CONFIG["min_samples"]
+                and mean_ic > 0.0
+                and hac_t > PROMOTION_GATE_CONFIG["min_hac_t_stat"]
+                and dsr_prob >= PROMOTION_GATE_CONFIG["min_deflated_sharpe_prob"]
+                and subperiod_stable
                 and sharpe_net is not None
                 and sharpe_net > best_baseline_sharpe
             )
+            ml_promotion_status = "VALIDATED" if beats else ("EXPLORATORY" if mean_ic > 0.0 else "DISABLED")
             null_res = not beats
 
             lim_note = (
-                f"Sample size={len(panel)} observations across {len(fold_metrics)} purged OOS folds (embargo={EMBARGO_DAYS}d, 35bps tx cost). "
+                f"[{ml_promotion_status}] Sample size={len(panel)} rows across {len(fold_metrics)} purged OOS folds "
+                f"(embargo={EMBARGO_DAYS}d, pub_lag={PUBLICATION_SAFE_LAG_DAYS}d, {ROUND_TRIP_TX_COST*10000:.1f}bps PSX tx cost). "
                 + (
-                    "Model outperformed all three baselines on net OOS Sharpe with positive IC IR."
+                    f"PASSED Promotion Gate (Mean IC={mean_ic:.4f}, HAC t={hac_t:.2f}, DSR={dsr_prob:.2f}, Net Sharpe={sharpe_net})."
                     if beats
-                    else f"NULL RESULT ENFORCED: Mean IC={mean_ic:.3f}, IC_IR={ic_ir:.2f}, HitRate={hit_rate}, Net OOS Sharpe={sharpe_net} vs Best Baseline Sharpe={best_baseline_sharpe}. Given limited {len(panel)}-row historical depth across 30 equities, ML does NOT add reliable excess return over transparent fundamental/factor baselines."
+                    else f"PROMOTION GATE NOT MET: Mean IC={mean_ic:.4f}, HAC t-stat={hac_t:.2f} (req >2.0), DSR prob={dsr_prob:.2f} (req >=0.95), Sub-period ICs=({sub1_ic:.3f}, {sub2_ic:.3f}), Net OOS Sharpe={sharpe_net} vs Best Baseline={best_baseline_sharpe}. {PROMOTION_GATE_CONFIG['survivorship_caveat']}"
                 )
             )
 
@@ -714,6 +786,10 @@ def run_ml_research_pipeline() -> Dict[str, Any]:
                 "n_folds": len(fold_metrics),
                 "mean_spearman_ic": mean_ic,
                 "ic_ir": ic_ir,
+                "hac_t_stat": hac_t,
+                "deflated_sharpe_prob": dsr_prob,
+                "subperiod_ic": [round(sub1_ic, 4), round(sub2_ic, 4)],
+                "promotion_status": ml_promotion_status,
                 "hit_rate": hit_rate,
                 "top_decile_spread": top_decile_spread,
                 "oos_rmse": mean_rmse,
@@ -727,15 +803,22 @@ def run_ml_research_pipeline() -> Dict[str, Any]:
             })
 
         db.commit()
+        any_beats = any(m["beats_baseline"] for m in model_reports)
+        overall_ml_status = "VALIDATED" if any_beats else ("EXPLORATORY" if any(m["mean_spearman_ic"] > 0 for m in model_reports) else "DISABLED")
+        risk_layer = compute_portfolio_risk_layer(db)
         payload = {
             "generated_at_utc": dt.datetime.now(dt.timezone.utc).isoformat(),
             "status": "COMPLETED",
+            "ml_promotion_status": overall_ml_status,
+            "promotion_gate_config": PROMOTION_GATE_CONFIG,
+            "survivorship_caveat": PROMOTION_GATE_CONFIG["survivorship_caveat"],
             "feature_count": len(FEATURE_COLUMNS),
             "feature_columns": FEATURE_COLUMNS,
             "n_samples": int(len(panel)),
             "unique_signal_dates": int(panel["signal_date"].nunique()),
             "baselines": baselines,
-            "any_model_beats_baseline": any(m["beats_baseline"] for m in model_reports),
+            "any_model_beats_baseline": any_beats,
+            "risk_analytics_summary": risk_layer.get("portfolio_summary"),
             "before_vs_after": {
                 "before_5y_annual": before_baseline,
                 "after_8y_plus_quarterly": {
@@ -761,6 +844,119 @@ def run_ml_research_pipeline() -> Dict[str, Any]:
         return payload
     finally:
         db.close()
+
+
+def compute_portfolio_risk_layer(db) -> Dict[str, Any]:
+    """
+    Stage 6.6 Basic Quantitative Risk Layer:
+    - Ledoit-Wolf shrinkage covariance across trailing 252 trading days of adjusted daily returns
+    - Per-stock annualized volatility, max drawdown, 95% historical VaR & CVaR, 60-day ADV liquidity
+    - Inverse-volatility sizing with explicit 10% single-stock and 25% sector caps
+    """
+    companies = db.query(Company, Sector).join(Sector, Company.sector_id == Sector.id).order_by(Company.ticker).all()
+    ret_series: Dict[str, pd.Series] = {}
+    sector_map: Dict[str, str] = {}
+    per_stock: Dict[str, Dict[str, Any]] = {}
+
+    for comp, sec in companies:
+        obs = (
+            db.query(
+                MarketObservation.observation_date,
+                MarketObservation.close_price_pkr,
+                MarketObservation.adjusted_close_pkr,
+                MarketObservation.volume,
+            )
+            .filter(MarketObservation.company_id == comp.id)
+            .order_by(MarketObservation.observation_date.asc())
+            .all()
+        )
+        if len(obs) < 60:
+            continue
+        df_o = pd.DataFrame(obs, columns=["date", "close", "adj_close", "volume"]).drop_duplicates(subset=["date"])
+        df_o["adj_close"] = df_o["adj_close"].fillna(df_o["close"])
+        df_o["traded_val"] = df_o["close"].fillna(0.0) * df_o["volume"].fillna(0.0)
+        tail = df_o.tail(252).copy()
+        rets = tail["adj_close"].pct_change().dropna()
+        if len(rets) < 40:
+            continue
+        ret_series[comp.ticker] = pd.Series(rets.values, index=tail["date"].iloc[1:].values)
+        sector_map[comp.ticker] = sec.code
+
+        ann_vol = float(rets.std(ddof=1) * math.sqrt(250.0))
+        cum = (1.0 + rets).cumprod()
+        max_dd = float((cum / cum.cummax() - 1.0).min())
+        q05 = float(np.quantile(rets, 0.05))
+        cvar95 = float(rets[rets <= q05].mean()) if (rets <= q05).any() else q05
+        adv60 = float(df_o.tail(60)["traded_val"].mean())
+        days_liq_5m = round(5_000_000.0 / max(adv60 * 0.10, 1.0), 2) if adv60 > 0 else None
+        per_stock[comp.ticker] = {
+            "ticker": comp.ticker,
+            "sector": sec.code,
+            "annualized_volatility": round(ann_vol, 4),
+            "max_drawdown_1y": round(max_dd, 4),
+            "var_95_daily": round(q05, 4),
+            "cvar_95_daily": round(cvar95, 4),
+            "adv_60d_pkr": round(adv60, 0),
+            "days_to_liquidate_5m_at_10pct_adv": days_liq_5m,
+            "latest_price_date": str(df_o["date"].iloc[-1]),
+        }
+
+    if len(ret_series) < 3:
+        payload = {"generated_at_utc": dt.datetime.now(dt.timezone.utc).isoformat(), "portfolio_summary": None, "stocks": per_stock}
+        RISK_ANALYTICS_PATH.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+        return payload
+
+    mat = pd.DataFrame(ret_series).dropna(how="all").fillna(0.0)
+    tickers = list(mat.columns)
+    lw = LedoitWolf().fit(mat.values)
+    cov_ann = lw.covariance_ * 250.0
+
+    # Inverse-volatility sizing with 10% single-stock cap and 25% sector cap
+    inv_vols = {tk: 1.0 / max(per_stock[tk]["annualized_volatility"], 0.10) for tk in tickers}
+    tot_iv = sum(inv_vols.values())
+    w = {tk: min(0.10, inv_vols[tk] / tot_iv) for tk in tickers}
+    # Sector cap (25%)
+    for _ in range(5):
+        sec_sums: Dict[str, float] = {}
+        for tk, wt in w.items():
+            sec_sums[sector_map[tk]] = sec_sums.get(sector_map[tk], 0.0) + wt
+        for sc, s_tot in sec_sums.items():
+            if s_tot > 0.25:
+                scale = 0.25 / s_tot
+                for tk in tickers:
+                    if sector_map[tk] == sc:
+                        w[tk] *= scale
+        w_sum = sum(w.values())
+        if w_sum > 0:
+            w = {tk: min(0.10, wt / w_sum) for tk, wt in w.items()}
+    w_sum = sum(w.values()) or 1.0
+    w_vec = np.array([w[tk] / w_sum for tk in tickers], dtype=float)
+    for tk, wv in zip(tickers, w_vec):
+        per_stock[tk]["inv_vol_capped_weight"] = round(float(wv), 4)
+
+    port_vol = float(math.sqrt(max(0.0, float(w_vec @ cov_ann @ w_vec))))
+    port_rets = mat.values @ w_vec
+    p_cum = np.cumprod(1.0 + port_rets)
+    p_dd = float(np.min(p_cum / np.maximum.accumulate(p_cum) - 1.0))
+    p_q05 = float(np.quantile(port_rets, 0.05))
+    p_cvar95 = float(port_rets[port_rets <= p_q05].mean()) if (port_rets <= p_q05).any() else p_q05
+
+    payload = {
+        "generated_at_utc": dt.datetime.now(dt.timezone.utc).isoformat(),
+        "covariance_method": "Ledoit-Wolf Shrinkage (trailing 252 trading days)",
+        "shrinkage_alpha": round(float(lw.shrinkage_), 4),
+        "constraints": {"max_single_stock_weight": 0.10, "max_sector_weight": 0.25},
+        "portfolio_summary": {
+            "n_constituents": len(tickers),
+            "annualized_volatility": round(port_vol, 4),
+            "max_drawdown_1y": round(p_dd, 4),
+            "var_95_daily": round(p_q05, 4),
+            "cvar_95_daily": round(p_cvar95, 4),
+        },
+        "stocks": per_stock,
+    }
+    RISK_ANALYTICS_PATH.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+    return payload
 
 
 if __name__ == "__main__":

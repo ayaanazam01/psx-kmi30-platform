@@ -1,0 +1,48 @@
+{
+  "schema_version": "1.0.0",
+  "as_of_date": "2026-12-13",
+  "exchange": "Pakistan Stock Exchange (PSX)",
+  "currency": "PKR",
+  "sources": [
+    "https://www.psx.com.pk/psx/regulations/rule-book",
+    "https://www.nccpl.com.pk/",
+    "https://www.cdcpakistan.com/",
+    "https://www.fbr.gov.pk/ (Income Tax Ordinance 2001, Finance Act 2024/2025/2026)"
+  ],
+  "trading_rules": {
+    "effective_date": "2024-07-01",
+    "settlement_cycle": "T+2",
+    "standard_lot_size_shares": 1,
+    "circuit_breaker_pct_above_20_pkr": 0.10,
+    "circuit_breaker_flat_pkr_at_or_below_20": 1.00,
+    "circuit_breaker_note": "PSX revised daily price limits from ±7.5% to ±10% (or PKR 1.00 for scrips <= PKR 20) effective 2024.",
+    "trading_days_per_year": 250
+  },
+  "transaction_costs": {
+    "effective_date": "2025-07-01",
+    "brokerage_commission_pct": 0.0015,
+    "sales_tax_on_brokerage_pct": 0.15,
+    "cdc_ncss_secp_levies_pct": 0.00015,
+    "estimated_one_way_explicit_cost_pct": 0.001875,
+    "round_trip_cost_bps_used_in_backtest": 37.5,
+    "round_trip_cost_decimal": 0.00375
+  },
+  "taxation_pakistan": {
+    "effective_date": "2025-07-01",
+    "corporate_income_tax_standard_pct": 0.29,
+    "banking_company_tax_pct": 0.39,
+    "super_tax_section_4c_top_slab_pct": 0.10,
+    "dividend_withholding_tax_filer_pct": 0.15,
+    "dividend_withholding_tax_non_filer_pct": 0.30,
+    "cgt_securities_acquired_post_jul2024_filer_pct": 0.15,
+    "note": "Under ICAP IAS 12 / IFRIC 21 guidance (2024), minimum/final taxes on turnover/dividends are presented separately as 'Levy' above Income Tax."
+  },
+  "liquidity_trade_readiness_thresholds": {
+    "target_position_pkr": 5000000.0,
+    "min_avg_daily_traded_value_60d_pkr": 25000000.0,
+    "max_days_to_liquidate_at_10pct_adv": 5.0,
+    "min_free_float_pct": 0.10,
+    "max_price_staleness_calendar_days": 5,
+    "max_valuation_model_dispersion_pct": 0.50
+  }
+}

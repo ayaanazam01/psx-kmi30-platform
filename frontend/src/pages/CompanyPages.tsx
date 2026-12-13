@@ -352,18 +352,28 @@ export function RatioAnalysisPage({ selectedTicker }: { selectedTicker: string }
   const params = useParams();
   const ticker = (params.ticker || selectedTicker).toUpperCase();
   const [cat, setCat] = useState('PROFITABILITY');
+  const [basis, setBasis] = useState<string | undefined>(undefined);
   const [divReceived, setDivReceived] = useState<number>(10000);
+  const [ratioInspector, setRatioInspector] = useState<{
+    metricName: string;
+    formula: string;
+    fy: string;
+    valueText: string;
+    cell: any;
+  } | null>(null);
 
   const { data, isLoading } = useQuery({
-    queryKey: ['ratios', ticker],
-    queryFn: () => endpoints.ratios(ticker),
+    queryKey: ['ratios', ticker, basis],
+    queryFn: () => endpoints.ratios(ticker, basis),
   });
 
   if (isLoading) return <div className="p-8 text-slate-400 font-mono text-sm">Loading {ticker} Ratios &amp; Shariah Scorecard...</div>;
 
   const years: number[] = data?.years || [];
   const rows: any[] = data?.categories?.[cat] || [];
+  const availableBases: string[] = data?.available_bases || [];
   const latestShariah = data?.shariah_history?.[0];
+  const shariahMeth = data?.shariah_methodology;
   const purFactor = latestShariah?.purification_factor ?? 0;
   const purAmount = divReceived * purFactor;
 
@@ -377,11 +387,31 @@ export function RatioAnalysisPage({ selectedTicker }: { selectedTicker: string }
 
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className="text-xl font-bold text-white">Fundamental Ratios &amp; Shariah Screening &mdash; {ticker}</h1>
-        <p className="text-xs text-slate-400 mt-0.5">
-          Multi-year ratio decomposition ({data?.selected_basis || 'N/A'}) and KMI-30 6-point Islamic compliance screening
-        </p>
+      <div className="flex flex-wrap items-start justify-between gap-4">
+        <div>
+          <h1 className="text-xl font-bold text-white">Fundamental Ratios &amp; Shariah Screening &mdash; {ticker}</h1>
+          <p className="text-xs text-slate-400 mt-0.5">
+            Multi-year ratio decomposition ({data?.selected_basis || 'N/A'}) | Price As-Of: {data?.as_of_price_date || 'N/A'} | Click any figure to audit formula, inputs &amp; PDF source page
+          </p>
+        </div>
+        {availableBases.length > 1 && (
+          <div className="flex items-center gap-1.5 bg-[#111827] border border-slate-800 rounded-lg p-1 text-xs font-mono">
+            {availableBases.map((b) => (
+              <button
+                key={b}
+                type="button"
+                onClick={() => setBasis(b)}
+                className={`px-2.5 py-1 rounded ${
+                  data?.selected_basis === b
+                    ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
+                    : 'text-slate-400 hover:text-white'
+                }`}
+              >
+                {b}
+              </button>
+            ))}
+          </div>
+        )}
       </div>
 
       {/* Category Pills */}
@@ -430,16 +460,31 @@ export function RatioAnalysisPage({ selectedTicker }: { selectedTicker: string }
                     <td className="px-4 py-2.5 text-slate-400 font-mono text-[11px]">{m.formula}</td>
                     {years.map((y) => {
                       const cell = m.values?.[String(y)];
+                      const valTxt = formatMetricVal(m.unit, cell?.value);
                       return (
                         <td
                           key={y}
-                          title={cell?.status_reason || ''}
+                          title={cell?.status_reason || 'Click to inspect formula, inputs, period end, publication date & PDF source'}
                           className="px-4 py-2.5 text-right font-mono"
                         >
                           {cell && cell.is_applicable ? (
-                            <span className={cell.value !== null ? 'text-white' : 'text-slate-500'}>
-                              {formatMetricVal(m.unit, cell.value)}
-                            </span>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setRatioInspector({
+                                  metricName: m.metric_name,
+                                  formula: m.formula,
+                                  fy: `FY${y}`,
+                                  valueText: valTxt,
+                                  cell,
+                                })
+                              }
+                              className={`underline decoration-dotted decoration-slate-600 hover:text-emerald-300 ${
+                                cell.value !== null ? 'text-white' : 'text-slate-500'
+                              }`}
+                            >
+                              {valTxt}
+                            </button>
                           ) : (
                             <span className="text-slate-600 text-[10px]">N/A</span>
                           )}
@@ -454,11 +499,60 @@ export function RatioAnalysisPage({ selectedTicker }: { selectedTicker: string }
         </div>
       </div>
 
+      {/* Click-any-cell Ratio Provenance Inspector */}
+      {ratioInspector && (
+        <div className="bg-[#0f172a] border border-emerald-500/40 rounded-xl p-4 space-y-2 text-xs">
+          <div className="flex items-center justify-between border-b border-slate-800 pb-2">
+            <div className="font-mono font-semibold text-emerald-300">
+              Audit Provenance: {ratioInspector.metricName} ({ratioInspector.fy} &mdash; {data?.selected_basis}) = {ratioInspector.valueText}
+            </div>
+            <button
+              type="button"
+              onClick={() => setRatioInspector(null)}
+              className="text-slate-400 hover:text-white font-mono text-[11px] px-2 py-0.5 rounded bg-slate-800"
+            >
+              Close
+            </button>
+          </div>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3 font-mono text-[11px]">
+            <div className="space-y-1">
+              <div className="text-slate-400">Formula: <span className="text-slate-200">{ratioInspector.formula}</span></div>
+              <div className="text-slate-400">
+                Period End: <span className="text-slate-200">{ratioInspector.cell?.provenance?.period_end_date || 'N/A'}</span> |
+                Published: <span className="text-slate-200">{ratioInspector.cell?.provenance?.publication_date || 'N/A'}</span>
+              </div>
+              {ratioInspector.cell?.status_reason && (
+                <div className="text-amber-300">Note / Reason: {ratioInspector.cell.status_reason}</div>
+              )}
+              <div className="text-slate-400">
+                Source PDFs: <span className="text-slate-300">{(ratioInspector.cell?.provenance?.sources || []).join(', ') || 'N/A'}</span>
+              </div>
+              {ratioInspector.cell?.provenance?.statement_statuses && (
+                <div className="text-slate-400">
+                  Statement Gates: <span className="text-emerald-300">{JSON.stringify(ratioInspector.cell.provenance.statement_statuses)}</span>
+                </div>
+              )}
+            </div>
+            <div className="bg-slate-900/90 border border-slate-800 rounded-lg p-2.5">
+              <div className="text-slate-400 mb-1">Exact Calculation Inputs (PKR normalized):</div>
+              <pre className="text-[10px] text-slate-200 overflow-x-auto">{JSON.stringify(ratioInspector.cell?.inputs || {}, null, 2)}</pre>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* KMI-30 Shariah Scorecard + Purification Calculator */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         <div className="lg:col-span-2 bg-[#111827] border border-slate-800 rounded-xl p-5">
-          <div className="flex items-center justify-between mb-4">
-            <h2 className="text-sm font-semibold text-white">KMI-30 Six-Point Shariah Scorecard (FY{latestShariah?.fiscal_year || 'N/A'})</h2>
+          <div className="flex items-center justify-between mb-2">
+            <div>
+              <h2 className="text-sm font-semibold text-white">KMI-30 Six-Point Shariah Scorecard (FY{latestShariah?.fiscal_year || 'N/A'})</h2>
+              {shariahMeth && (
+                <p className="text-[10px] font-mono text-slate-400 mt-0.5">
+                  Methodology: {shariahMeth.name} v{shariahMeth.version} | Effective: {shariahMeth.effective_date} | Authority: {shariahMeth.authority}
+                </p>
+              )}
+            </div>
             {latestShariah ? (
               <span
                 className={`inline-flex items-center gap-1 px-2.5 py-1 rounded text-xs font-mono border ${
