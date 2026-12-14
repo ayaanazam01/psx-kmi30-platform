@@ -1635,10 +1635,10 @@ def run_fundamentals_persistence(tickers: Optional[List[str]] = None) -> Dict[st
             db.query(FundamentalMetric).filter(FundamentalMetric.company_id.in_(cids)).delete(synchronize_session=False)
             db.query(ShariahScreening).filter(ShariahScreening.company_id.in_(cids)).delete(synchronize_session=False)
         db.flush()
-        for i in range(0, len(metric_dicts), 1000):
-            db.execute(sa_insert(FundamentalMetric), metric_dicts[i : i + 1000])
-        if shariah_dicts:
-            db.execute(sa_insert(ShariahScreening), shariah_dicts)
+        for i in range(0, len(metric_dicts), 250):
+            db.execute(sa_insert(FundamentalMetric).values(metric_dicts[i : i + 250]))
+        for i in range(0, len(shariah_dicts), 250):
+            db.execute(sa_insert(ShariahScreening).values(shariah_dicts[i : i + 250]))
         db.commit()
 
         out = {
