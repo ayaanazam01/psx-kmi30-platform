@@ -26,12 +26,14 @@ from backend.app.core import (
     IngestionLog,
     MLExperimentRun,
     MarketObservation,
+    PipelineArtifact,
     Sector,
     ShariahScreening,
     ValuationRun,
     evaluate_trade_readiness,
     extract_composite_contract,
     get_db,
+    load_pipeline_artifact,
 )
 from backend.app.services.market_data import load_macro_rates
 from backend.app.services.quant_research import (
@@ -58,6 +60,7 @@ def get_universe(db: Session = Depends(get_db)) -> Dict[str, Any]:
         .all()
     )
 
+    max_mkt_dt = db.query(func.max(Company.latest_price_date)).scalar()
     items: List[Dict[str, Any]] = []
     for comp, sec, mem in rows:
         base_runs = (
@@ -80,7 +83,7 @@ def get_universe(db: Session = Depends(get_db)) -> Dict[str, Any]:
             for m, iv in method_values.items()
         }
         expected_methods = (
-            ("RESIDUAL_INCOME", "DDM_TWO_STAGE", "RELATIVE_MULTIPLES")
+            ("RESIDUAL_INCOME", "JUSTIFIED_PB", "DDM_TWO_STAGE")
             if sec.code in ("COMMERCIAL_BANKS", "ISLAMIC_BANKS", "INV_BANKS")
             else ("DCF_FCFF", "DDM_TWO_STAGE", "RELATIVE_MULTIPLES")
         )
@@ -108,7 +111,11 @@ def get_universe(db: Session = Depends(get_db)) -> Dict[str, Any]:
         stmt_yrs = sorted({
             r[0]
             for r in db.query(FinancialStatement.fiscal_year)
-            .filter(FinancialStatement.company_id == comp.id)
+            .filter(
+                FinancialStatement.company_id == comp.id,
+                FinancialStatement.period_type.in_(("FY", "ANNUAL")),
+                FinancialStatement.validation_status != "REJECTED",
+            )
             .all()
         })
 
@@ -119,6 +126,9 @@ def get_universe(db: Session = Depends(get_db)) -> Dict[str, Any]:
             shariah_present=sh is not None,
             latest_price_date=comp.latest_price_date,
             free_float_pct=comp.free_float_pct,
+            reference_max_price_date=max_mkt_dt,
+            shariah_compliant=sh.is_compliant if sh else None,
+            db=db,
         )
         items.append({
             "ticker": comp.ticker,
@@ -136,7 +146,10 @@ def get_universe(db: Session = Depends(get_db)) -> Dict[str, Any]:
             "statement_validation_status": contract["statement_validation_status"],
             "valuation_status": contract["valuation_status"],
             "base_period": contract["base_period"],
+            "basis": contract["basis"],
+            "valuation_confidence": (contract.get("params") or {}).get("valuation_confidence"),
             "trade_readiness_status": tr_eval["status"],
+            "trade_readiness_checks": tr_eval["checks"],
             "trade_readiness_reasons": tr_eval["reasons"],
             "risk_flags": tr_eval["risk_flags"],
             "fiscal_year_used": contract["fiscal_year_used"],
@@ -214,6 +227,13 @@ def get_dashboard_overview(db: Session = Depends(get_db)) -> Dict[str, Any]:
         .first()
     )
 
+    tr_counts = Counter(c.get("trade_readiness_status") or "RESEARCH_ONLY" for c in univ)
+    tr_ready_tickers = [c["ticker"] for c in univ if c.get("trade_readiness_status") == "TRADE_READY"]
+    ml_promo_status = "DISABLED"
+    ml_art = load_pipeline_artifact(db, "ml_experiment_results", fallback_path=ML_RESULTS_PATH)
+    if isinstance(ml_art, dict):
+        ml_promo_status = ml_art.get("ml_promotion_status", "DISABLED")
+
     return {
         "constituents_count": len(univ),
         "total_market_cap_pkr": round(total_mcap, 2),
@@ -233,23 +253,31 @@ def get_dashboard_overview(db: Session = Depends(get_db)) -> Dict[str, Any]:
         },
         "metrics_persisted": metric_total,
         "valuation_distribution": dict(class_counts),
+        "trade_readiness_summary": {
+            "trade_ready_count": tr_counts.get("TRADE_READY", 0),
+            "research_only_count": tr_counts.get("RESEARCH_ONLY", 0),
+            "insufficient_data_count": tr_counts.get("INSUFFICIENT_VERIFIED_DATA", 0),
+            "trade_ready_tickers": tr_ready_tickers,
+            "note": "TRADE_READY confirms verified data, multi-model convergence, and liquidity — not a buy recommendation.",
+        },
         "shariah_summary": {
             "compliant": sh_passed,
             "flagged": sh_failed,
             "unscreened": sh_unscreened,
-            "methodology_version": "KMI-30 Ratio Screen v1.0",
+            "methodology_version": "KMI-30 Ratio Screen v2024.1",
             "latest_fiscal_year": int(latest_shariah_fy) if latest_shariah_fy else None,
             "latest_as_of_date": latest_shariah_date.isoformat() if latest_shariah_date else None,
         },
         "valuation_metadata": {
-            "model_type": "COMPOSITE (DCF + Rel. Multiples + DDM)",
-            "methodology_version": val_version[0] if val_version else "v1.0.0",
+            "model_type": "COMPOSITE (DCF + Rel. Multiples + DDM / Bank RIM)",
+            "methodology_version": val_version[0] if val_version else "v2.1.0",
             "latest_run_date": latest_val_run.isoformat() if latest_val_run else None,
         },
         "ml_integrity": {
             "temporal_and_universe_integrity_verified": False,
             "status": "NOT_VERIFIED",
-            "note": "Walk-forward CV uses 45d embargo, but historical constituent point-in-time survivorship integrity is NOT_VERIFIED.",
+            "ml_promotion_status": ml_promo_status,
+            "note": "Walk-forward CV uses 45d embargo + 2d publication lag, but historical constituent survivorship integrity is NOT_VERIFIED; ML remains strictly disabled for trading signals.",
         },
         "provisional_agreement_diagnostic": {
             "criteria": ">=2 applicable methods independently >=25% MoS AND max/min positive dispersion <=3.0x",
@@ -274,7 +302,10 @@ market_router = APIRouter(prefix="/api/v1/market", tags=["market"])
 
 
 @market_router.get("/macro")
-def get_macro_rates() -> Dict[str, Any]:
+def get_macro_rates(db: Session = Depends(get_db)) -> Dict[str, Any]:
+    art = load_pipeline_artifact(db, "macro_rates")
+    if isinstance(art, dict) and art.get("risk_free_rate") is not None:
+        return art
     return load_macro_rates()
 
 
@@ -306,11 +337,9 @@ def get_company_market_data(
     )
 
     analytics = {}
-    if MARKET_SUMMARY_PATH.exists():
-        try:
-            analytics = json.loads(MARKET_SUMMARY_PATH.read_text(encoding="utf-8")).get("companies", {}).get(t, {})
-        except Exception:
-            analytics = {}
+    mkt_art = load_pipeline_artifact(db, "market_summary", fallback_path=MARKET_SUMMARY_PATH)
+    if isinstance(mkt_art, dict):
+        analytics = (mkt_art.get("companies") or {}).get(t, {})
 
     return {
         "ticker": t,
@@ -357,6 +386,7 @@ def screen_universe(
     sector: Optional[str] = Query(None),
     classification: Optional[str] = Query(None),
     valuation_status: Optional[str] = Query(None),
+    trade_readiness: Optional[str] = Query(None),
     shariah_only: bool = Query(False),
     min_mos: Optional[float] = Query(None, description="Minimum Margin of Safety as decimal, e.g. 0.25"),
     min_f_score: Optional[int] = Query(None),
@@ -366,6 +396,7 @@ def screen_universe(
     db: Session = Depends(get_db),
 ) -> Dict[str, Any]:
     rows = db.query(Company, Sector).join(Sector, Company.sector_id == Sector.id).order_by(Company.ticker).all()
+    max_mkt_dt = db.query(func.max(Company.latest_price_date)).scalar()
     items: List[Dict[str, Any]] = []
 
     for comp, sec in rows:
@@ -393,15 +424,19 @@ def screen_universe(
             .order_by(ShariahScreening.fiscal_year.desc())
             .first()
         )
-        latest = (
-            db.query(FundamentalMetric.fiscal_year, FundamentalMetric.basis)
-            .filter(FundamentalMetric.company_id == comp.id)
-            .order_by(FundamentalMetric.fiscal_year.desc())
-            .first()
-        )
+        contract = extract_composite_contract(db, comp.id, val, latest_price_pkr=comp.latest_price_pkr)
+        pref_basis = contract.get("basis")
+        fm_q = db.query(FundamentalMetric.fiscal_year, FundamentalMetric.basis).filter(FundamentalMetric.company_id == comp.id)
+        fm_pairs = list({(fy, b) for fy, b in fm_q.all()})
         mmap: Dict[str, Optional[float]] = {}
-        if latest:
-            fy, bas = latest
+        if fm_pairs:
+            if pref_basis and any(b == pref_basis for _, b in fm_pairs):
+                bas = pref_basis
+                fy = max(y for y, b in fm_pairs if b == bas)
+            else:
+                fy = max(y for y, _ in fm_pairs)
+                tb = [b for y, b in fm_pairs if y == fy]
+                bas = "CONSOLIDATED" if "CONSOLIDATED" in tb else sorted(tb)[0]
             for r in db.query(FundamentalMetric).filter(
                 FundamentalMetric.company_id == comp.id,
                 FundamentalMetric.fiscal_year == fy,
@@ -410,7 +445,6 @@ def screen_universe(
                 if r.is_applicable:
                     mmap[r.metric_code] = r.value
 
-        contract = extract_composite_contract(db, comp.id, val, latest_price_pkr=comp.latest_price_pkr)
         cls_str = contract["classification"]
         if classification and cls_str != classification:
             continue
@@ -435,7 +469,12 @@ def screen_universe(
             shariah_present=sh is not None,
             latest_price_date=comp.latest_price_date,
             free_float_pct=comp.free_float_pct,
+            reference_max_price_date=max_mkt_dt,
+            shariah_compliant=sh.is_compliant if sh else None,
+            db=db,
         )
+        if trade_readiness and tr_scr["status"] != trade_readiness.upper():
+            continue
         items.append({
             "ticker": comp.ticker,
             "name": comp.name,
@@ -447,7 +486,10 @@ def screen_universe(
             "statement_validation_status": contract["statement_validation_status"],
             "valuation_status": contract["valuation_status"],
             "base_period": contract["base_period"],
+            "basis": contract["basis"],
+            "valuation_confidence": (contract.get("params") or {}).get("valuation_confidence"),
             "trade_readiness_status": tr_scr["status"],
+            "trade_readiness_checks": tr_scr["checks"],
             "trade_readiness_reasons": tr_scr["reasons"],
             "risk_flags": tr_scr["risk_flags"],
             "fiscal_year_used": contract["fiscal_year_used"],
@@ -501,13 +543,9 @@ sectors_router = APIRouter(prefix="/api/v1", tags=["sectors_and_compare"])
 
 @sectors_router.get("/sectors")
 def list_sectors(db: Session = Depends(get_db)) -> Dict[str, Any]:
-    if SECTOR_INTEL_PATH.exists():
-        try:
-            payload = json.loads(SECTOR_INTEL_PATH.read_text(encoding="utf-8"))
-            if payload.get("sectors"):
-                return payload
-        except Exception:
-            pass
+    art = load_pipeline_artifact(db, "sector_intelligence", fallback_path=SECTOR_INTEL_PATH)
+    if isinstance(art, dict) and art.get("sectors"):
+        return art
     return build_sector_intelligence(db)
 
 
@@ -530,33 +568,13 @@ def compare_companies(
     if not ticker_list:
         raise HTTPException(status_code=400, detail="Provide at least one ticker")
 
+    max_mkt_dt = db.query(func.max(Company.latest_price_date)).scalar()
     results: List[Dict[str, Any]] = []
     for t in ticker_list:
         comp = db.query(Company).filter(Company.ticker == t).first()
         if not comp:
             continue
         sec = db.query(Sector).filter(Sector.id == comp.sector_id).first()
-
-        latest = (
-            db.query(FundamentalMetric.fiscal_year, FundamentalMetric.basis)
-            .filter(FundamentalMetric.company_id == comp.id)
-            .order_by(FundamentalMetric.fiscal_year.desc())
-            .first()
-        )
-        m_map: Dict[str, Any] = {}
-        latest_yr = None
-        if latest:
-            latest_yr, basis = latest
-            rows = (
-                db.query(FundamentalMetric)
-                .filter(
-                    FundamentalMetric.company_id == comp.id,
-                    FundamentalMetric.fiscal_year == latest_yr,
-                    FundamentalMetric.basis == basis,
-                )
-                .all()
-            )
-            m_map = {r.metric_code: (r.value if r.is_applicable else None) for r in rows}
 
         val = (
             db.query(ValuationRun)
@@ -581,14 +599,56 @@ def compare_companies(
         )
 
         contract = extract_composite_contract(db, comp.id, val, latest_price_pkr=comp.latest_price_pkr)
+        pref_basis = contract.get("basis")
+        fm_pairs = list({
+            (fy, b)
+            for fy, b in db.query(FundamentalMetric.fiscal_year, FundamentalMetric.basis)
+            .filter(FundamentalMetric.company_id == comp.id)
+            .all()
+        })
+        m_map: Dict[str, Any] = {}
+        latest_yr = None
+        sel_basis = None
+        if fm_pairs:
+            if pref_basis and any(b == pref_basis for _, b in fm_pairs):
+                sel_basis = pref_basis
+                latest_yr = max(y for y, b in fm_pairs if b == sel_basis)
+            else:
+                latest_yr = max(y for y, _ in fm_pairs)
+                tb = [b for y, b in fm_pairs if y == latest_yr]
+                sel_basis = "CONSOLIDATED" if "CONSOLIDATED" in tb else sorted(tb)[0]
+            rows = (
+                db.query(FundamentalMetric)
+                .filter(
+                    FundamentalMetric.company_id == comp.id,
+                    FundamentalMetric.fiscal_year == latest_yr,
+                    FundamentalMetric.basis == sel_basis,
+                )
+                .all()
+            )
+            m_map = {r.metric_code: (r.value if r.is_applicable else None) for r in rows}
+
+        tr_cmp = evaluate_trade_readiness(
+            ticker=comp.ticker,
+            contract=contract,
+            shariah_present=sh is not None,
+            latest_price_date=comp.latest_price_date,
+            free_float_pct=comp.free_float_pct,
+            reference_max_price_date=max_mkt_dt,
+            shariah_compliant=sh.is_compliant if sh else None,
+            db=db,
+        )
         results.append({
             "ticker": comp.ticker,
             "name": comp.name,
             "sector_code": sec.code if sec else None,
             "sector_name": sec.name if sec else None,
             "latest_fiscal_year": latest_yr,
+            "basis": sel_basis or contract["basis"],
+            "base_period": contract["base_period"],
             "statement_validation_status": contract["statement_validation_status"],
             "valuation_status": contract["valuation_status"],
+            "trade_readiness_status": tr_cmp["status"],
             "fiscal_year_used": contract["fiscal_year_used"],
             "price_pkr": comp.latest_price_pkr,
             "market_cap_pkr": comp.market_cap_pkr,
@@ -609,9 +669,9 @@ def compare_companies(
             "metrics": {
                 "roe": m_map.get("roe"),
                 "roa": m_map.get("roa"),
-                "gross_profit_margin": m_map.get("gross_profit_margin"),
+                "gross_profit_margin": m_map.get("gross_margin") if m_map.get("gross_margin") is not None else m_map.get("gross_profit_margin"),
                 "operating_margin": m_map.get("operating_margin"),
-                "net_profit_margin": m_map.get("net_profit_margin"),
+                "net_profit_margin": m_map.get("net_margin") if m_map.get("net_margin") is not None else m_map.get("net_profit_margin"),
                 "current_ratio": m_map.get("current_ratio"),
                 "debt_to_equity": m_map.get("debt_to_equity"),
                 "interest_coverage": m_map.get("interest_coverage"),
@@ -638,18 +698,8 @@ ml_router = APIRouter(prefix="/api/v1/ml", tags=["ml_research"])
 
 @ml_router.get("/experiments")
 def get_ml_experiments(db: Session = Depends(get_db)) -> Dict[str, Any]:
-    ml_json: Dict[str, Any] = {}
-    if ML_RESULTS_PATH.exists():
-        try:
-            ml_json = json.loads(ML_RESULTS_PATH.read_text(encoding="utf-8"))
-        except Exception:
-            ml_json = {}
-    risk_json: Dict[str, Any] = {}
-    if RISK_ANALYTICS_PATH.exists():
-        try:
-            risk_json = json.loads(RISK_ANALYTICS_PATH.read_text(encoding="utf-8"))
-        except Exception:
-            risk_json = {}
+    ml_json: Dict[str, Any] = load_pipeline_artifact(db, "ml_experiment_results", fallback_path=ML_RESULTS_PATH) or {}
+    risk_json: Dict[str, Any] = load_pipeline_artifact(db, "risk_analytics", fallback_path=RISK_ANALYTICS_PATH) or {}
     json_by_model = {m.get("model_name"): m for m in (ml_json.get("models") or []) if isinstance(m, dict)}
 
     runs = db.query(MLExperimentRun).order_by(MLExperimentRun.id.asc()).all()
@@ -659,7 +709,7 @@ def get_ml_experiments(db: Session = Depends(get_db)) -> Dict[str, Any]:
             "count": len(runs),
             "any_model_beats_baseline": any(r.beats_baseline for r in runs),
             "all_null_results": all(r.null_result for r in runs),
-            "ml_promotion_status": ml_json.get("ml_promotion_status", "EXPLORATORY" if any((r.mean_spearman_ic or 0) > 0 for r in runs) else "DISABLED"),
+            "ml_promotion_status": ml_json.get("ml_promotion_status", "VALIDATED" if any(r.beats_baseline for r in runs) else "DISABLED"),
             "promotion_gate_config": ml_json.get("promotion_gate_config"),
             "survivorship_caveat": ml_json.get("survivorship_caveat"),
             "risk_analytics": risk_json or None,
@@ -729,12 +779,7 @@ def get_data_quality_report(
     stmt_method = Counter(s.extraction_method for s in stmts)
     line_items_count = db.query(FinancialLineItem).count()
 
-    ingestion_summary = {}
-    if INGESTION_SUMMARY_PATH.exists():
-        try:
-            ingestion_summary = json.loads(INGESTION_SUMMARY_PATH.read_text(encoding="utf-8"))
-        except Exception:
-            ingestion_summary = {}
+    ingestion_summary = load_pipeline_artifact(db, "ingestion_summary", fallback_path=INGESTION_SUMMARY_PATH) or {}
 
     golden_meta = {"status": "UNVERIFIED_AUTOMATED_CANDIDATE", "record_count": 0, "sample_records": []}
     if GOLDEN_SET_PATH.exists():

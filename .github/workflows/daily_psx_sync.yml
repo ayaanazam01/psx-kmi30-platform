@@ -1,0 +1,155 @@
+name: PSX Cloud PostgreSQL Sync & Research Refresh Worker
+
+on:
+  schedule:
+    # Runs Monday-Friday at 11:30 UTC (16:30 PKT — 1 hour after PSX 15:30 PKT close)
+    - cron: '30 11 * * 1-5'
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 'Run without modifying PostgreSQL or checkpoints'
+        required: false
+        default: 'false'
+        type: choice
+        options:
+          - 'false'
+          - 'true'
+      force_refresh:
+        description: 'Force downstream fundamentals, valuation, quant, sector & risk refresh'
+        required: false
+        default: 'false'
+        type: choice
+        options:
+          - 'false'
+          - 'true'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: psx-daily-cloud-sync
+  cancel-in-progress: false
+
+jobs:
+  cloud-psx-sync:
+    name: Post-Close PSX -> PostgreSQL -> Research Engines
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: 'pip'
+          cache-dependency-path: 'pyproject.toml'
+
+      - name: Install cloud worker dependencies (no OCR/PyMuPDF/XGBoost)
+        run: |
+          python -m pip install --upgrade pip
+          pip install ".[worker]"
+
+      - name: Verify PostgreSQL Secrets, Schema Migration & Frozen Stage 8 Benchmarks
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          DATABASE_URL_DIRECT: ${{ secrets.DATABASE_URL_DIRECT }}
+          PYTHONPATH: ${{ github.workspace }}
+        run: |
+          python - << 'EOF'
+          import hashlib, os, sys
+          from pathlib import Path
+          from sqlalchemy import create_engine, text
+          from backend.app.core import get_direct_database_url, is_postgres_url, mask_database_url
+
+          url = get_direct_database_url()
+          if not is_postgres_url(url):
+              print("::error::secrets.DATABASE_URL (PostgreSQL) is not configured. Refusing SQLite fallback in cloud worker.")
+              sys.exit(1)
+
+          # Verify TLS connectivity without printing secrets
+          eng = create_engine(url, pool_pre_ping=True)
+          with eng.connect() as conn:
+              ver = conn.execute(text("SHOW server_version")).scalar()
+          eng.dispose()
+          print(f"POSTGRES_CONNECT_OK target={mask_database_url(url)} version={ver}")
+
+          def sha256(p: Path) -> str:
+              h = hashlib.sha256()
+              with p.open("rb") as f:
+                  for chunk in iter(lambda: f.read(1 << 20), b""):
+                      h.update(chunk)
+              return h.hexdigest()
+
+          b1 = Path("data/golden_set/independent_frozen_blind_benchmark.json")
+          b2 = Path("data/golden_set/independent_frozen_ocr_extended_benchmark.json")
+          assert sha256(b1) == "0c4c421ead394c73320be375861b59129568317fce6b62dba6c12649bb0ded6e"
+          assert sha256(b2) == "a56540a3ae45a53fffde85426e56005b28456c5707ab7c9f3e51a3a3da0ff107"
+          print("FROZEN_STAGE8_BENCHMARKS_VERIFIED")
+          EOF
+          alembic upgrade head
+
+      - name: Execute Idempotent Cloud Sync & Analytics Refresh (Locked)
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          DATABASE_URL_DIRECT: ${{ secrets.DATABASE_URL_DIRECT }}
+          PYTHONPATH: ${{ github.workspace }}
+        run: |
+          FLAGS="--mode cloud-sync --trigger-source github_actions"
+          if [ "${{ github.event.inputs.dry_run }}" = "true" ]; then
+            FLAGS="$FLAGS --dry-run"
+          fi
+          if [ "${{ github.event.inputs.force_refresh }}" = "true" ]; then
+            FLAGS="$FLAGS --force-refresh"
+          fi
+          python scripts/run_pipeline.py $FLAGS
+
+      - name: Publish Step Summary & Alert Annotations from PostgreSQL
+        if: always()
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          DATABASE_URL_DIRECT: ${{ secrets.DATABASE_URL_DIRECT }}
+          PYTHONPATH: ${{ github.workspace }}
+        run: |
+          python - << 'EOF'
+          import json, os, sys
+          from pathlib import Path
+          from backend.app.core import PipelineRun, SessionLocal, load_pipeline_artifact
+
+          db = SessionLocal()
+          try:
+              latest = db.query(PipelineRun).order_by(PipelineRun.started_at.desc(), PipelineRun.id.desc()).first()
+              cp = load_pipeline_artifact(db, "live_monitor_checkpoint", allow_file_fallback=True) or {}
+          finally:
+              db.close()
+
+          s = cp.get("summary") or {}
+          status = latest.status if latest else cp.get("run_status", "UNKNOWN")
+          lines = [
+              "## PSX Cloud PostgreSQL Sync & Research Refresh Summary",
+              f"- **Run ID:** `{latest.run_id if latest else 'dry-run'}`",
+              f"- **Status:** `{status}`",
+              f"- **Universe Synced:** `{s.get('tickers_succeeded')}/{s.get('tickers_targeted')}` (`{s.get('tickers_failed')}` failed)",
+              f"- **New Prices Inserted:** `{s.get('new_prices_inserted')}` | **Duplicates Prevented:** `{s.get('duplicates_prevented')}`",
+              f"- **Latest DB Price Date:** `{s.get('latest_db_price_date')}` (lag `{s.get('price_lag_calendar_days')}d`)",
+              f"- **Pending PUCARS Filings:** `{s.get('new_filings_pending_count')}`",
+          ]
+          for a in cp.get("alerts", []):
+              sev = a.get("severity", "INFO")
+              msg = f"[{a.get('code')}] {a.get('ticker')}: {a.get('message')}"
+              if sev in ("ERROR", "CRITICAL"):
+                  print(f"::error::{msg}")
+              elif sev == "WARNING":
+                  print(f"::warning::{msg}")
+              else:
+                  print(f"::notice::{msg}")
+          summary_file = os.environ.get("GITHUB_STEP_SUMMARY")
+          if summary_file:
+              Path(summary_file).write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+          if status in ("FAILED", "INTERRUPTED") or int(s.get("tickers_failed") or 0) > 3:
+              print("::error::Cloud PSX sync failed or exceeded ticker failure threshold")
+              sys.exit(1)
+          EOF

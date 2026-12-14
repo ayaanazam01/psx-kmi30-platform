@@ -70,7 +70,31 @@ def run_all(skip_ingestion: bool = False, skip_market: bool = False) -> None:
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Run PSX KMI-30 Research Pipeline")
+    parser.add_argument(
+        "--mode",
+        choices=["full", "daily-sync", "cloud-sync"],
+        default="full",
+        help="Pipeline execution mode",
+    )
+    parser.add_argument("--dry-run", action="store_true", help="Daily/cloud sync dry run (no DB/checkpoint writes)")
+    parser.add_argument("--force-refresh", action="store_true", help="Force downstream valuation/quant/risk refresh in cloud-sync mode")
+    parser.add_argument("--trigger-source", default="manual", help="Execution trigger label stored in pipeline_runs")
     parser.add_argument("--skip-ingestion", action="store_true", help="Skip Phase 1-2 PDF re-ingestion")
     parser.add_argument("--skip-market", action="store_true", help="Skip Phase 4 yfinance market fetch")
     args = parser.parse_args()
-    run_all(skip_ingestion=args.skip_ingestion, skip_market=args.skip_market)
+    if args.mode == "cloud-sync":
+        from backend.app.services.cloud_worker import run_cloud_sync_pipeline
+        res = run_cloud_sync_pipeline(
+            trigger_source=args.trigger_source,
+            dry_run=args.dry_run,
+            force_refresh=args.force_refresh,
+        )
+        logger.info("CLOUD SYNC PIPELINE COMPLETE: status=%s summary=%s", res.get("run_status"), res.get("summary") or res.get("error"))
+        if res.get("run_status") in ("FAILED", "LOCK_CONTENTION"):
+            sys.exit(1)
+    elif args.mode == "daily-sync":
+        from backend.app.services.market_data import sync_psx_daily_and_pucars
+        cp = sync_psx_daily_and_pucars(dry_run=args.dry_run)
+        logger.info("DAILY PSX & PUCARS SYNC COMPLETE: %s", cp["summary"])
+    else:
+        run_all(skip_ingestion=args.skip_ingestion, skip_market=args.skip_market)

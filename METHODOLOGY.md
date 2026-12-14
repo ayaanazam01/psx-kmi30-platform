@@ -1,6 +1,6 @@
 # PSX KMI-30 Fundamental Intelligence Platform — Methodology & Formula Reference
 
-**Version:** 2.2 (Trade-Readiness Release)  
+**Version:** 2.3 (Extraction Provenance & Benchmark Hardening Release)  
 **Last Updated:** 2026-12-13 (UTC)  
 **Universe:** 30 Canonical Current PSX KMI-30 Constituents  
 **Regulatory & Accounting Basis:** IFRS / ICAP IAS 12 & IFRIC 21 (Levy vs. Income Tax Split), PSX/Meezan KMI-30 Shariah Methodology (`v2024.1`), PSX Trading Rules (`T+2`, `±10%` Circuit Breakers).
@@ -9,21 +9,23 @@
 
 ## 1. Data Extraction, Number-Origin Rule & Accounting Validation Gates
 
-### 1.1 Number-Origin Rule
-Every stored reported financial figure must originate verbatim from either:
-1. Native PDF text extracted via coordinate-aware PyMuPDF word/column clustering (`PYMUPDF_COORDS`), with automatic 2-up landscape spread splitting and table-header classification, OR
-2. Cleaned 300-DPI OCR (`TESSERACT_OCR_V5`) on scanned filings, subject to strict accounting closure gates.
+### 1.1 Number-Origin Rule & Explicit `value_origin` Classification
+Every stored financial line item carries an explicit `value_origin` enum (`REPORTED`, `DERIVED`, `REPAIRED`, `UNVERIFIED`), verbatim `raw_value_text`, PDF `page_number`, bounding box (`bbox_json`), and `source_doc_sha256` pointing strictly to the originating PDF:
+1. **`REPORTED`:** Extracted verbatim from native PDF text via coordinate-aware PyMuPDF word/column clustering (`PYMUPDF_COORDS`) — with wide-landscape table guards, true 2-up spread splitting, custom ligature normalization (`Ɵ`/`Ō`), and sidebar-tab disambiguation — or cleaned 300-DPI OCR (`TESSERACT_OCR_V5`) on scanned filings, passing strict accounting gates.
+2. **`DERIVED`:** Deterministic within-PDF accounting aggregations (e.g., multi-line `capex` = PPE + CWIP + Intangibles, multi-line `depreciation_amortisation` from the same-basis CFO Note or Direct-Method Operating Segments note, `total_liabilities = NCL + CL` or `E&L - Equity`, `total_assets = NCA + CA` proved by `NCA + CA == TE + TL`). Every `DERIVED` item persists a machine-auditable JSON `verification_evidence` payload listing the exact `formula` and every constituent component's `label`, verbatim `raw_value_text`, `reported_value`, `page_number`, and `bbox` inside the same PDF.
+3. **`REPAIRED`:** Verbatim raw PDF token retained in `raw_value_text`, with either a dot-for-comma typographic repair proved by `< 0.1%` accounting identity closure OR unsigned positive `income_tax` expense sign-canonicalized (`PBT - Tax = PAT`, preserving genuine IAS 12 tax credits where `PAT > PBT`).
+4. **`UNVERIFIED`:** Any line item belonging to a `REVIEW_REQUIRED` or `REJECTED` statement (strictly quarantined from downstream valuation, TTM, and Shariah gates).
 
-LLM/vision heuristics never fabricate or originate stored numbers. Missing disclosures remain `null` with an explicit reason code — never `0.0`.
+LLM/vision heuristics never fabricate or originate stored numbers. Missing disclosures (e.g. `MARI`'s by-nature P&L without a Gross Profit subtotal) remain `null` — never `0.0`.
 
-### 1.2 Scale Normalization & Unit Calibration
-Statement scale (`1.0` PKR, `1,000.0` Rs '000, `1,000,000.0` Rs millions) is detected from full-page statement headers (`Rupees in '000`, `Rupees in  000`, `Rupees in thousands`, `Rupees in millions`) and cross-checked for intra-filing coherence across BS, PL, and CF statements. Per-share items (`eps_basic`, `eps_diluted`, `dps`) are always stored at `1.0x` PKR/share.
+### 1.2 Scale Normalization, Period Integrity & Unit Calibration
+Statement scale (`1.0` PKR, `1,000.0` Rs '000, `1,000,000.0` Rs millions) is detected from full-page statement headers (`Rupees in '000`, `Rupees in  000`, OCR `Rs. 'OOOs`, `Rupees in thousands`, `Rupees in millions`) while blocking negative numeric values (`(500,000)`) and prose amounts (`Rs. 73 million`). Scales are cross-checked against PSX Data Portal benchmarks (annual, historical, and annualized interim) and enforced for **pairwise intra-filing coherence** across `{BS, PL, CF}` via weighted majority voting (`0` pairwise clashes permitted on `VERIFIED` statements). Reporting period-end dates reject Board approval / auditor signing dates, mid-month PSX transmission dates, and hex-hash filename substrings, and automatically shift interim comparative prior-year dates back 1 year. Per-share items (`eps_basic`, `eps_diluted`, `dps`) are always stored at `1.0x` PKR/share.
 
 ### 1.3 Three-State Accounting Validation Gates
-- **Balance Sheet (`BS`):** Requires `|Total Assets - (Total Liabilities + Total Equity)| / |Total Assets| <= 0.1%`, plus `Total Liabilities != Total Assets` (preventing grand-total row collision).
+- **Balance Sheet (`BS`):** Requires `|Total Assets - (Total Liabilities + Total Equity)| / |Total Assets| <= 0.1%`, plus `Total Liabilities != Total Assets` (preventing grand-total row collision), supporting standard, bank (`ASSETS`/`LIABILITIES`), reverse 2-page, and Net-Assets (`Represented by:`) layouts.
 - **Income Statement (`PL`):** Reconciles `Gross Profit`, `PBT`, ICAP `Levy / Final Tax` + `Income Tax`, and `PAT` within `<= 0.5%`, and enforces sign consistency on unbracketed tax expenses (`PBT - |Tax| == PAT`).
-- **Cash Flow (`CF`):** Reconciles `Opening Cash + Net Change in Cash == Closing Cash` (or verifies `CFO + CFI + CFF` structure) and guards `depreciation_amortisation` against `EBITDA` subtotal false positives and `>= 60%` PPE scale anomalies.
-- **Status Assignment:** `VERIFIED` (all gates pass), `REVIEW_REQUIRED` (minor tolerance/omission), or `REJECTED` (identity failure). Downstream valuations and TTM calculations strictly accept `VERIFIED` (or audited `APPROVED`) statements only.
+- **Cash Flow (`CF`):** Reconciles IAS 7 cash roll-forward `Opening Cash + Net Change in Cash + FX Effect + Merger/Demerger Cash Transfer == Closing Cash` (or verifies `CFO + CFI + CFF` structure), enforces strict IFRS exclusions blocking non-D&A items (IAS 20 deferred grants, borrowing transaction costs, disposal gains, `EBITDA` subtotals) from `depreciation_amortisation`, and guards against `>= 60%` PPE scale anomalies.
+- **Status Assignment & Basis Precedence:** `VERIFIED` (all gates pass), `REVIEW_REQUIRED` (minor tolerance/omission or intra-filing scale clash), or `REJECTED` (identity failure). Downstream valuations and TTM calculations strictly accept `VERIFIED` (or audited `APPROVED`) statements only, never ingest standalone `Q4` rows, and enforce IFRS `CONSOLIDATED` basis precedence once `>= 3` complete verified consolidated years cover the latest fiscal year.
 
 ---
 

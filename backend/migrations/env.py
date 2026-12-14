@@ -6,14 +6,14 @@ import os, sys
 # Add project root to sys.path
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..")))
 
-from backend.app.core import Base, settings  # loads all 14 ORM models
+from backend.app.core import Base, get_direct_database_url  # loads all ORM models
 
 config = context.config
 
 if config.config_file_name is not None:
     fileConfig(config.config_file_name)
 
-config.set_main_option("sqlalchemy.url", settings.DATABASE_URL)
+config.set_main_option("sqlalchemy.url", get_direct_database_url().replace("%", "%%"))
 target_metadata = Base.metadata
 
 def run_migrations_offline() -> None:

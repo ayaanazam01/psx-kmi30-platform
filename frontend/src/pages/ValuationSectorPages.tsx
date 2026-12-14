@@ -5,7 +5,7 @@ import { useParams } from 'react-router-dom';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { Sliders } from 'lucide-react';
 import { endpoints, fmtNum, fmtPKR, fmtPct, fmtUpsidePct, classificationBadge, fmtPKRCompact } from '../api/client';
-import { ModelBreakdownCards, ValuationHeaderCard } from '../components/ui';
+import { ModelBreakdownCards, ReadinessGateChecklist, ValuationHeaderCard, TradeReadinessBadge } from '../components/ui';
 
 // --- ValuationModelsPage.tsx ---
 
@@ -13,12 +13,12 @@ export function ValuationModelsPage({ selectedTicker }: { selectedTicker: string
   const params = useParams();
   const ticker = (params.ticker || selectedTicker).toUpperCase();
 
-  const { data, isLoading } = useQuery({
+  const { data, isLoading, isError } = useQuery({
     queryKey: ['valuation', ticker],
     queryFn: () => endpoints.valuation(ticker),
   });
 
-  const [rf, setRf] = useState(0.155);
+  const [rf, setRf] = useState(0.1285);
   const [beta, setBeta] = useState(1.0);
   const [g1, setG1] = useState(0.08);
   const [tg, setTg] = useState(0.025);
@@ -29,7 +29,7 @@ export function ValuationModelsPage({ selectedTicker }: { selectedTicker: string
     setSimResult(null);
     const p = data?.parameters as Record<string, any> | null | undefined;
     if (p) {
-      setRf(Number(p.risk_free_rate ?? 0.155));
+      setRf(Number(p.risk_free_rate ?? 0.1285));
       setBeta(Number(p.beta_adjusted ?? 1.0));
       setTg(Number(data?.terminal_growth_rate ?? 0.025));
       setHaircut(Number(p.circular_debt_detail?.haircut_lambda ?? data?.circular_debt_detail?.haircut_rate ?? 0.0));
@@ -51,9 +51,9 @@ export function ValuationModelsPage({ selectedTicker }: { selectedTicker: string
   if (isLoading) {
     return <div className="p-8 text-slate-400 font-mono text-sm">Loading {ticker} Valuation Engine...</div>;
   }
-  if (!data) {
+  if (isError || !data) {
     return (
-      <div className="bg-[#111827] border border-slate-800 rounded-xl p-6 text-slate-300 text-sm">
+      <div className="bg-[#111827] border border-slate-800 rounded-xl p-6 text-rose-300 text-sm">
         Valuation unavailable for {ticker}.
       </div>
     );
@@ -61,56 +61,23 @@ export function ValuationModelsPage({ selectedTicker }: { selectedTicker: string
 
   const isBlocked = data.valuation_status === 'INSUFFICIENT_VERIFIED_DATA' || data.fair_value === null;
   const sens = simResult?.models?.sensitivity || data.sensitivity;
+  const vp = (data.parameters || {}) as Record<string, any>;
+  const cycNorm = vp.cyclical_normalization as Record<string, any> | null | undefined;
+  const taxMeta = vp.tax_meta as Record<string, any> | null | undefined;
+  const macroProv = (data.macro_provenance || vp.macro_provenance || null) as Record<string, any> | null;
 
   return (
     <div className="space-y-6">
       <ValuationHeaderCard data={data} />
 
-      {/* Stage 5 Trade-Readiness Gate + Stage 4 Independent Diagnostics (EPV, Reverse DCF, Monte Carlo, Beta) */}
+      {/* Stage 5/9 Trade-Readiness Gate Checklist + Independent Diagnostics */}
       {(data.trade_readiness || data.epv_model || data.monte_carlo) && (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-          {data.trade_readiness && (
-            <div className="bg-[#111827] border border-slate-800 rounded-xl p-4 space-y-2.5 text-xs">
-              <div className="flex items-center justify-between">
-                <span className="font-semibold text-white">Rule-Computed Trade-Readiness Gate</span>
-                <span
-                  className={`px-2.5 py-0.5 rounded font-mono text-[11px] border ${
-                    data.trade_readiness.status === 'TRADE_READY'
-                      ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
-                      : data.trade_readiness.status === 'RESEARCH_ONLY'
-                        ? 'bg-amber-500/15 text-amber-300 border-amber-500/30'
-                        : 'bg-rose-500/15 text-rose-300 border-rose-500/30'
-                  }`}
-                >
-                  {data.trade_readiness.status}
-                </span>
-              </div>
-              <div className="grid grid-cols-2 gap-2 font-mono text-[11px] text-slate-300">
-                <div>60d Avg Daily Value: <span className="text-white">{fmtPKRCompact(data.trade_readiness.adv_60d_pkr)}</span></div>
-                <div>Days to Liquidate 5M: <span className="text-white">{data.trade_readiness.days_to_liquidate_5m_at_10pct_adv ?? 'N/A'} d</span></div>
-                <div>1Y Realized Vol: <span className="text-white">{fmtPct(data.trade_readiness.annualized_volatility)}</span></div>
-                <div>95% Daily CVaR: <span className="text-rose-300">{fmtPct(data.trade_readiness.cvar_95_daily, 2)}</span></div>
-              </div>
-              {data.trade_readiness.reasons.length > 0 && (
-                <ul className="list-disc pl-4 text-[11px] text-amber-300/90 space-y-0.5">
-                  {data.trade_readiness.reasons.map((rsn, i) => (
-                    <li key={i}>{rsn}</li>
-                  ))}
-                </ul>
-              )}
-              {data.trade_readiness.risk_flags.length > 0 && (
-                <div className="flex flex-wrap gap-1.5 pt-1">
-                  {data.trade_readiness.risk_flags.map((fl) => (
-                    <span key={fl} className="px-2 py-0.5 rounded bg-slate-800 text-slate-300 font-mono text-[10px]">{fl}</span>
-                  ))}
-                </div>
-              )}
-            </div>
-          )}
+          {data.trade_readiness && <ReadinessGateChecklist readiness={data.trade_readiness} />}
 
           <div className="bg-[#111827] border border-slate-800 rounded-xl p-4 space-y-2.5 text-xs">
             <div className="flex items-center justify-between">
-              <span className="font-semibold text-white">Independent Valuation Diagnostics &amp; Uncertainty</span>
+              <span className="font-semibold text-white">Independent Diagnostics &amp; Model Assumptions</span>
               {data.valuation_confidence && (
                 <span className={`px-2 py-0.5 rounded font-mono text-[10px] border ${
                   data.valuation_confidence === 'HIGH'
@@ -145,12 +112,51 @@ export function ValuationModelsPage({ selectedTicker }: { selectedTicker: string
                 </div>
               </div>
               <div className="bg-slate-900/80 border border-slate-800 rounded-lg p-2.5">
-                <div className="text-slate-400">Bottom-Up Relevered Beta</div>
+                <div className="text-slate-400">Blume / Bottom-Up Beta</div>
                 <div className="text-white font-semibold mt-0.5">
+                  {vp.beta_adjusted != null ? Number(vp.beta_adjusted).toFixed(2) : 'N/A'} /{' '}
                   {data.beta_bottom_up !== null && data.beta_bottom_up !== undefined ? data.beta_bottom_up.toFixed(2) : 'N/A'}
                 </div>
               </div>
             </div>
+
+            {/* Transparent Cost-of-Capital, Tax & Cyclical Fade Assumptions */}
+            {!isBlocked && (
+              <div className="bg-slate-900/60 border border-slate-800 rounded-lg p-2.5 font-mono text-[10px] text-slate-300 space-y-1">
+                <div className="flex flex-wrap justify-between gap-2">
+                  <span>Rf: {fmtPct(vp.risk_free_rate, 2)} | ERP: {fmtPct(vp.erp, 2)} | CRP: {fmtPct(vp.crp, 2)}</span>
+                  <span>g_term: {fmtPct(data.terminal_growth_rate, 2)}</span>
+                </div>
+                <div className="flex flex-wrap justify-between gap-2">
+                  <span>
+                    ICAP Eff. Tax: {fmtPct(vp.effective_tax_rate, 1)}
+                    {taxMeta?.normalized_from_multiyear_median ? ' (3-5Y Median Guard)' : ''}
+                  </span>
+                  <span>
+                    Kd: {vp.kd != null ? fmtPct(vp.kd, 2) : 'N/A'}
+                    {vp.wacc_sovereign_floor_applied ? ' | WACC Sovereign Floor Active' : ''}
+                  </span>
+                </div>
+                {cycNorm && (
+                  <div className="text-sky-300">
+                    8Y Cyclical Margin Fade ({cycNorm.years_count}y): EBIT {fmtPct(cycNorm.current_ebit_margin, 1)} &rarr; {fmtPct(cycNorm.median_ebit_margin, 1)} median | CapEx/Rev {fmtPct(cycNorm.median_capex_ratio, 1)}
+                  </div>
+                )}
+                {macroProv && (
+                  <div className="text-slate-400 pt-1 border-t border-slate-800/80">
+                    Rf Provenance: SBP 10Y PIB {fmtPct(macroProv.risk_free_rate, 2)} (obs {macroProv.observation_date || 'N/A'}, eff {macroProv.effective_date || 'N/A'}) | Policy {fmtPct(macroProv.sbp_policy_rate, 2)}
+                    {macroProv.wacc_sovereign_floor != null && (
+                      <span>
+                        {' '}| Floor {fmtPct(macroProv.wacc_sovereign_floor, 2)}
+                        {macroProv.wacc_sovereign_floor_applied && macroProv.raw_wacc_pre_floor != null
+                          ? ` (raw ${fmtPct(macroProv.raw_wacc_pre_floor, 2)} lifted)`
+                          : ''}
+                      </span>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
           </div>
         </div>
       )}
@@ -312,6 +318,7 @@ export function PeerComparisonPage() {
   const companies = data?.companies || [];
 
   const metricRows = [
+    { key: 'base_period', label: 'Period / Basis', fmt: (c: any) => `${c.base_period || `FY${c.latest_fiscal_year ?? '?'}`} (${(c.basis || 'N/A').slice(0, 4)})` },
     { key: 'price_pkr', label: 'Market Price (PKR)', fmt: (c: any) => fmtNum(c.price_pkr) },
     { key: 'market_cap_pkr', label: 'Market Cap', fmt: (c: any) => fmtPKRCompact(c.market_cap_pkr) },
     { key: 'psx_pe_ttm', label: 'PSX P/E (TTM)', fmt: (c: any) => (c.psx_pe_ttm ? `${fmtNum(c.psx_pe_ttm)}x` : 'N/A') },
@@ -321,6 +328,7 @@ export function PeerComparisonPage() {
     { key: 'roe', label: 'Return on Equity', fmt: (c: any) => fmtPct(c.metrics?.roe) },
     { key: 'roa', label: 'Return on Assets', fmt: (c: any) => fmtPct(c.metrics?.roa) },
     { key: 'gross_profit_margin', label: 'Gross Margin', fmt: (c: any) => fmtPct(c.metrics?.gross_profit_margin) },
+    { key: 'operating_margin', label: 'Core Operating Margin', fmt: (c: any) => fmtPct(c.metrics?.operating_margin) },
     { key: 'net_profit_margin', label: 'Net Profit Margin', fmt: (c: any) => fmtPct(c.metrics?.net_profit_margin) },
     { key: 'current_ratio', label: 'Current Ratio', fmt: (c: any) => (c.metrics?.current_ratio ? `${fmtNum(c.metrics.current_ratio)}x` : 'N/A') },
     { key: 'debt_to_equity', label: 'Debt / Equity', fmt: (c: any) => (c.metrics?.debt_to_equity !== null && c.metrics?.debt_to_equity !== undefined ? `${fmtNum(c.metrics.debt_to_equity)}x` : 'N/A') },
@@ -378,7 +386,15 @@ export function PeerComparisonPage() {
               </thead>
               <tbody className="divide-y divide-slate-800/60">
                 <tr>
-                  <td className="px-4 py-2.5 text-slate-300 font-medium">Valuation Signal</td>
+                  <td className="px-4 py-2.5 text-slate-300 font-medium">Decision Readiness</td>
+                  {companies.map((c: any) => (
+                    <td key={c.ticker} className="px-4 py-2.5 text-right">
+                      <TradeReadinessBadge status={c.trade_readiness_status} compact />
+                    </td>
+                  ))}
+                </tr>
+                <tr>
+                  <td className="px-4 py-2.5 text-slate-300 font-medium">Valuation Stance</td>
                   {companies.map((c: any) => (
                     <td key={c.ticker} className="px-4 py-2.5 text-right">
                       <span className={`px-2 py-0.5 text-[10px] rounded border ${classificationBadge(c.classification)}`}>

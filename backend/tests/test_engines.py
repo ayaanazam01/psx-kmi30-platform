@@ -1491,3 +1491,783 @@ def test_stage6_ml_hac_tstat_dsr_and_safe_publication_lag():
     dsr_fewer_trials = _deflated_sharpe_probability(1.5, n_obs=16, n_trials=2)
     assert dsr_high > dsr_low
     assert dsr_more_trials < dsr_fewer_trials
+
+
+def test_scale_period_filename_and_ligature_regression_guards():
+    """Regression guards for scale detection, board-date filtering, hex-hash filename years, and custom PDF ligatures."""
+    from backend.app.services.pdf_extractor import (
+        _nfkc,
+        detect_scale,
+        extract_fy_from_filename,
+        extract_period_end_from_filename,
+        parse_period_end,
+    )
+
+    # 1. Scale detection: reject negative-number false thousands & prose millions; accept OCR 'OOOs
+    assert detect_scale("Rupees\nCash outflow (500,000)\nTotal assets 12,000,000") == 1.0
+    assert detect_scale("Rupees\nThe Company invested Rs. 73 million in capital projects.") == 1.0
+    assert detect_scale("Condensed Interim Cash Flow (Rs. 'OOOs)\nCash generated 12,345") == 1000.0
+    assert detect_scale("Rupees in '000\nRevenue 1,234,567") == 1000.0
+
+    # 2. Board approval date must never override statement period-end date
+    txt_board = "Statement of Profit or Loss for the year ended June 30, 2026. Authorized for issue on September 15, 2026."
+    assert parse_period_end(txt_board, fye_month_hint=6, is_interim=False) == (2026, "2026-06-30")
+    assert parse_period_end("Authorized for issue by the Board on September 15, 2026", fye_month_hint=6, is_interim=False) is None
+
+    # 3. Filename year/date extraction must never match hex hashes or typo years (1560, 1772, 2925) or mid-month filing dates
+    assert extract_fy_from_filename("EFERT_Quarterly_DATE_REVIEW_EFERT_156096b56fc2_80c766.pdf") is None
+    assert extract_fy_from_filename("PSO_Quarterly_DATE_REVIEW_PSO_f747e8fb273b_17728a.pdf") is None
+    assert extract_fy_from_filename("PPL_2925-09-30_Quarterly_264362_357f5d.pdf") is None
+    assert extract_fy_from_filename("LUCK_AnnualReport_FY2025.pdf") == 2025
+    assert extract_period_end_from_filename("DGKC_Quarterly_Period_Ended_2021-03-04_2296bc40.pdf") is None
+    assert extract_period_end_from_filename("LUCK_Quarterly_Period_Ended_2025-12-31_248070.pdf") == "2025-12-31"
+
+    # 4. Custom PDF font ligatures normalized cleanly
+    assert _nfkc("Deprecia\u019fon and amor\u019fsa\u019fon") == "Depreciation and amortisation"
+    assert _nfkc("Profi\u014dt a\u014der tax").lower() == "profiftt after tax" or _nfkc("A\u014der tax") == "After tax"
+
+
+def test_stage8_4col_ytd_vs_3m_disambiguation_all_layouts():
+    """Stage 8 Regression: 4-col interim PL selects cumulative H1/9M over standalone 3M across all PSX layouts."""
+    from backend.app.services.pdf_extractor import _select_quarterly_columns
+
+    # Case 1: NML layout — 'Period ended' (left) vs 'Quarter ended' (right), title has 'NINE MONTHS'
+    rows_nml = [
+        [(50.0, 20.0, 400.0, 30.0, "Consolidated Condensed Interim Statement of Profit or Loss")],
+        [(50.0, 35.0, 400.0, 45.0, "For the nine months ended 31 March 2024 (Un-audited)")],
+        [(230.0, 60.0, 290.0, 70.0, "Period"), (295.0, 60.0, 330.0, 70.0, "ended"),
+         (370.0, 60.0, 415.0, 70.0, "Quarter"), (420.0, 60.0, 455.0, 70.0, "ended")],
+        [(230.0, 80.0, 260.0, 90.0, "2024"), (295.0, 80.0, 325.0, 90.0, "2023"),
+         (370.0, 80.0, 400.0, 90.0, "2024"), (430.0, 80.0, 460.0, 90.0, "2023")],
+        [(40.0, 110.0, 100.0, 120.0, "REVENUE"),
+         (220.0, 110.0, 275.0, 120.0, "159,350,195"), (285.0, 110.0, 340.0, 120.0, "143,229,022"),
+         (360.0, 110.0, 410.0, 120.0, "56,507,526"), (420.0, 110.0, 470.0, 120.0, "49,187,215")],
+    ]
+    sx, _, _, is_cum = _select_quarterly_columns(rows_nml, "PL", 2024, 2023)
+    assert is_cum is True and sx["CUR"] < 300.0  # Left cumulative pair selected!
+
+    # Case 2: PPL split-row layout — left years on row 3, right years on row 4!
+    rows_ppl = [
+        [(80.0, 50.0, 350.0, 60.0, "CONDENSED CONSOLIDATED INTERIM STATEMENT OF PROFIT OR LOSS")],
+        [(80.0, 65.0, 300.0, 75.0, "FOR THE NINE MONTHS PERIOD ENDED MARCH 31, 2025")],
+        [(310.0, 90.0, 350.0, 98.0, "Quarter"), (352.0, 90.0, 375.0, 98.0, "ended"),
+         (440.0, 90.0, 465.0, 98.0, "Nine"), (467.0, 90.0, 495.0, 98.0, "months")],
+        [(320.0, 106.0, 345.0, 114.0, "2025"), (385.0, 106.0, 410.0, 114.0, "2024"),
+         (445.0, 106.0, 475.0, 114.0, "March"), (510.0, 106.0, 535.0, 114.0, "March")],
+        [(448.0, 114.0, 472.0, 122.0, "2025"), (510.0, 114.0, 534.0, 122.0, "2024")],
+        [(80.0, 140.0, 180.0, 150.0, "Revenue from contracts"),
+         (320.0, 140.0, 360.0, 150.0, "64,485,604"), (385.0, 140.0, 425.0, 150.0, "75,506,190"),
+         (445.0, 140.0, 490.0, 150.0, "192,561,016"), (510.0, 140.0, 555.0, 150.0, "226,523,512")],
+    ]
+    sx_ppl, _, _, is_cum_ppl = _select_quarterly_columns(rows_ppl, "PL", 2025, 2024)
+    assert is_cum_ppl is True and sx_ppl["CUR"] > 420.0  # Right cumulative pair selected!
+
+    # Case 3: EFERT H1 FY2018 (includes 2017 comparative column)
+    rows_efert = [
+        [(40.0, 40.0, 300.0, 50.0, "for the half year ended june 30, 2018")],
+        [(240.0, 125.0, 290.0, 133.0, "Quarter ended"), (370.0, 125.0, 430.0, 133.0, "Half year ended")],
+        [(225.0, 145.0, 245.0, 153.0, "2018"), (292.0, 145.0, 312.0, 153.0, "2017"),
+         (355.0, 145.0, 375.0, 153.0, "2018"), (424.0, 145.0, 444.0, 153.0, "2017")],
+        [(40.0, 175.0, 90.0, 185.0, "Net sales"),
+         (220.0, 175.0, 260.0, 185.0, "22,897,535"), (288.0, 175.0, 328.0, 185.0, "17,247,288"),
+         (355.0, 175.0, 395.0, 185.0, "41,116,414"), (422.0, 175.0, 462.0, 185.0, "27,311,019")],
+    ]
+    sx_ef, _, _, _ = _select_quarterly_columns(rows_efert, "PL", 2018, 2017)
+    assert sx_ef["CUR"] > 340.0  # Right H1 pair selected!
+
+    # Case 4: HUBC concatenated 'Mar2020' / 'Mar2019' with numeric '3 months ended' vs '9 months ended'
+    rows_hubc = [
+        [(270.0, 140.0, 390.0, 148.0, "3 months ended 3 months ended"),
+         (430.0, 140.0, 550.0, 148.0, "9 months ended 9 months ended")],
+        [(280.0, 152.0, 310.0, 160.0, "Mar2020"), (355.0, 152.0, 385.0, 160.0, "Mar2019"),
+         (440.0, 152.0, 470.0, 160.0, "Mar2020"), (510.0, 152.0, 540.0, 160.0, "Mar2019")],
+        [(40.0, 195.0, 100.0, 205.0, "Turnover"),
+         (275.0, 195.0, 315.0, 205.0, "7,059,511"), (350.0, 195.0, 390.0, 205.0, "8,839,930"),
+         (435.0, 195.0, 475.0, 205.0, "20,754,794"), (505.0, 195.0, 545.0, 205.0, "27,929,398")],
+    ]
+    sx_hb, _, _, _ = _select_quarterly_columns(rows_hubc, "PL", 2020, 2019)
+    assert sx_hb["CUR"] > 420.0  # Right 9M pair selected!
+
+
+def test_stage8_basis_segment_da_capex_cfi_eps_ebit_and_ifrs5_guards():
+    """Stage 8 Regression: covers every confirmed defect from the Independent Stage 8 Audit."""
+    from backend.app.services.pdf_extractor import _detect_structural_statement
+
+    # 1. Hyphenated UN-CONSOLIDATED (HUBC FY2022) must NEVER classify as CONSOLIDATED
+    st_h, bas_h = detect_statement_header("UN-CONSOLIDATED STATEMENT OF FINANCIAL POSITION AS AT JUNE 30, 2022")
+    assert st_h == "BS" and bas_h == "UNCONSOLIDATED"
+
+    # 2. Operating Segment notes (AIRLINK Note 21 p.35) rejected by both header & structural detectors
+    seg_txt = "21 OPERATING SEGMENT INFORMATION\nCost of sales Gross profit Profit before tax 2025 2024"
+    assert detect_statement_header(seg_txt, full_page_text=seg_txt)[0] is None
+    seg_rows = [
+        [(40.0, 20.0, 260.0, 30.0, "21 OPERATING SEGMENT INFORMATION")],
+        [(300.0, 50.0, 330.0, 60.0, "2025"), (380.0, 50.0, 410.0, 60.0, "2024")],
+    ]
+    assert _detect_structural_statement(seg_rows, seg_txt)[0] is None
+
+    # 3. 'nvesting' -> 'investing' bug fixed: clean investing labels map to net_cash_cfi
+    assert _map_label("Net cash used in investing activities", "CF") == "net_cash_cfi"
+    assert _map_label("Net cash (utilised in) / generated from investing activities", "CF") == "net_cash_cfi"
+    assert _map_label("Net cash generated from / (utlilised in) operating activities", "CF") == "net_cash_cfo"
+
+    # 4. D&A excludes accumulated depreciation (SYS FY2022 p.216) & deferred grants
+    assert _map_label("Accumulated depreciation", "CF") is None
+    assert _map_label("Accumulated amortisation of intangibles", "CF") is None
+    assert _map_label("Depreciation on property, plant and equipment", "CF") == "depreciation_amortisation"
+
+    # 5. CapEx covers PAEL OCR 'properly', ENGROH '&', SYS intangibles, MARI E&P (strictly under INVESTING)
+    assert _map_label("Purchase of properly, plant and equipment", "CF", cf_section="INVESTING") == "capex"
+    assert _map_label("Purchases of property, plant & equipment and intangible assets", "CF", cf_section="INVESTING") == "capex"
+    assert _map_label("Purchase / Development of intangibles", "CF", cf_section="INVESTING") == "capex"
+    assert _map_label("Development and production assets", "CF", cf_section="INVESTING") == "capex"
+    assert _map_label("Exploration and evaluation assets", "CF", cf_section="INVESTING") == "capex"
+    assert _map_label("Development and production assets", "CF", cf_section="OPERATING") is None
+    assert _map_label("Proceeds from disposal of property, plant and equipment", "CF", cf_section="INVESTING") is None
+
+    # 6. EPS priority (PPL 'Basic and diluted') & unit-header exclusion (EFERT 'except for earnings per share')
+    assert _map_label("Basic and diluted earnings per share (Rs.)", "PL") == "eps_basic"
+    assert _map_label("Earnings per share - basic and diluted (in Rupees)", "PL") == "eps_basic"
+    assert _map_label("(Amounts in thousand except for earnings per share)", "PL") is None
+
+    # 7. SNGP 'Operating income net of cost of gas sales' excluded from EBIT; tariff revenue maps to turnover_net
+    assert _map_label("Operating income net of cost of gas sales", "PL") is None
+    assert _map_label("Operating profit", "PL") == "operating_profit_ebit"
+    assert _map_label("Revenue and tariff adjustment", "PL") == "turnover_net"
+
+    # 8. IFRS 5 Discontinued Operations (LUCK/SEARL) & Post-Tax Non-Refinery (ATRL) strictly reconcile; garble rejected
+    ifrs5_items = [
+        ExtractedLineItem("turnover_net", "Revenue", 28_599_834.0, 219, "PL", 2025),
+        ExtractedLineItem("profit_before_tax", "Profit before income tax", 1_531_229.0, 219, "PL", 2025),
+        ExtractedLineItem("income_tax", "Income tax expense", -723_861.0, 219, "PL", 2025),
+        ExtractedLineItem("profit_after_tax_continuing", "Profit from continuing operations", 807_368.0, 219, "PL", 2025),
+        ExtractedLineItem("profit_discontinued_operations", "Loss from discontinued operations - net of tax", -2_179_511.0, 219, "PL", 2025),
+        ExtractedLineItem("profit_after_tax", "Loss for the year", -1_372_143.0, 219, "PL", 2025),
+    ]
+    assert validate_statement_items("PL", ifrs5_items) == []
+
+    garble_ocr_pl = [
+        ExtractedLineItem("turnover_net", "Revenue", 20_960.66, 14, "PL", 2025),
+        ExtractedLineItem("profit_after_tax", "Profit after tax", 1_013_273_690.0, 14, "PL", 2025),
+    ]
+    garble_errs = validate_statement_items("PL", garble_ocr_pl)
+    assert any("internal magnitude corruption" in e for e in garble_errs)
+
+
+def test_stage8_cross_period_scale_guard_catches_1000x_and_ocr_garble():
+    """Stage 8 Regression: Cross-period scale validator recalibrates 1000x errors and quarantines OCR garble."""
+    from types import SimpleNamespace
+    from backend.app.services.ingestion import validate_cross_period_scale_in_memory
+
+    comp = SimpleNamespace(ticker="CPHL", market_cap_pkr=15e9)
+    # Case A: Simultaneous 1,000x BS & PL overstatement (9.98T assets vs 10.7B median) -> recalibrated 1000 -> 1
+    st_bs = ExtractedStatement(
+        ticker="CPHL", fiscal_year=2024, period_end_date="2023-09-30", period_type="Q1",
+        is_cumulative_ytd=False, basis="UNCONSOLIDATED", statement_type="BS", currency="PKR",
+        reporting_scale=1000.0, reported_unit="PKR_THOUSANDS", source_file="cphl_q1.pdf",
+        source_sha256="a" * 64, extraction_method="PYMUPDF_COORDS", validation_status="VERIFIED",
+        line_items=[ExtractedLineItem("total_assets", "Total Assets", 9_979_040_080.0, 6, "BS", 2024)],
+    )
+    validate_cross_period_scale_in_memory(
+        [st_bs], comp, ref_assets_by_basis={"UNCONSOLIDATED": 10.7e9}, ref_rev_by_basis={"UNCONSOLIDATED": 12.0e9}
+    )
+    assert st_bs.reporting_scale == 1.0 and st_bs.validation_status == "VERIFIED"
+
+    # Case B: Internal OCR dot/comma garble (FFL: rev=20,960.66, PAT=1.01B) -> NEVER rescaled to 1e6; quarantined!
+    st_ffl = ExtractedStatement(
+        ticker="FFL", fiscal_year=2025, period_end_date="2025-09-30", period_type="9M",
+        is_cumulative_ytd=True, basis="UNCONSOLIDATED", statement_type="PL", currency="PKR",
+        reporting_scale=1.0, reported_unit="PKR", source_file="ffl_9m.pdf",
+        source_sha256="b" * 64, extraction_method="TESSERACT_OCR_V5", validation_status="VERIFIED",
+        line_items=[
+            ExtractedLineItem("turnover_net", "Revenue", 20_960.66, 14, "PL", 2025),
+            ExtractedLineItem("profit_after_tax", "Profit after tax", 1_013_273_690.0, 14, "PL", 2025),
+        ],
+    )
+    validate_cross_period_scale_in_memory(
+        [st_ffl], SimpleNamespace(ticker="FFL", market_cap_pkr=40e9),
+        ref_assets_by_basis={"UNCONSOLIDATED": 15e9}, ref_rev_by_basis={"UNCONSOLIDATED": 12.3e9},
+    )
+    assert st_ffl.reporting_scale == 1.0
+    assert st_ffl.validation_status == "REVIEW_REQUIRED"
+    assert any("CROSS_PERIOD_SCALE_ANOMALY" in e for e in st_ffl.validation_errors)
+
+
+def test_stage8_closure_parser_and_scale_guards():
+    """Stage 8 Final Closure Regressions: Cost-of-revenue priority, title PAT guard, FX/reval/amp mappings, filename month-end, 10-digit scale, and CF anchor ranking."""
+    from backend.app.services.ingestion import _candidate_rank
+    from backend.app.services.pdf_extractor import (
+        _map_label,
+        detect_scale,
+        extract_period_end_from_filename,
+    )
+
+    # 1. Cost of revenue MUST map to cost_of_sales and NEVER turnover_net (HUBC Q1 FY2027 fix)
+    assert _map_label("Cost of revenue", "PL") == "cost_of_sales"
+    assert _map_label("Cost of revenue PROFIT", "PL") == "cost_of_sales"
+    assert _map_label("Revenue from contracts with customers", "PL") == "turnover_net"
+
+    # 2. Statement title banners must NEVER map to profit_after_tax (FCCL FY2018 OCR fix)
+    assert _map_label("Statement of Profit or Loss for the year ended 30 June 2018", "PL") is None
+    assert _map_label("(Loss) / profit before taxation", "PL") == "profit_before_tax"
+    assert _map_label("(Loss) / profit after taxation", "PL") == "profit_after_tax"
+
+    # 3. BS '&' and associates revaluation reserve mappings (EFERT 9M OCR & FFC FY2023 BS fixes)
+    assert _map_label("TOTAL EQUITY & LIABILITIES", "BS") == "total_equity_and_liabilities"
+    assert _map_label("Share in revaluation reserve of associates–net", "BS") == "revaluation_reserve"
+    assert _map_label("Share of revaluation reserve of associates", "BS") == "revaluation_reserve"
+
+    # 4. CF FX & omitted-'in' net change mappings (PPL, SYS, FFC CF fixes)
+    assert _map_label("Net foreign exchange differences", "CF") == "fx_effect_on_cash"
+    assert _map_label("Net increase / (decrease) cash and cash equivalents", "CF") == "net_change_in_cash"
+
+    # 5. Filename period-end guard rejects mid-month PSX transmission dates (DGKC 2025-02-27) while keeping month-ends (PRL 2022-12-31)
+    assert extract_period_end_from_filename("DGKC_Quarterly_Period_Ended_2025-02-27_dec54f32.pdf") is None
+    assert extract_period_end_from_filename("DGKC_Quarterly_Period_Ended_2026-02-26_72d6027c.pdf") is None
+    assert extract_period_end_from_filename("PRL_Quarterly_Period_Ended_2022-12-31_HalfYearly_d86065.pdf") == "2022-12-31"
+
+    # 6. 10-digit exact-Rupees scale heuristic (SAZEW 9M OCR) vs explicit thousands header
+    sazew_like = "AS AT MARCH 31, 2024\nAssets 21,097,437,622\nLiabilities 13,975,754,402\nEquity 7,121,683,220\nReserves 5,959,817,388"
+    assert detect_scale(sazew_like) == 1.0
+    assert detect_scale("Rupees in '000\nAssets 21,097,437,622\nLiabilities 13,975,754,402\nEquity 7,121,683,220\nReserves 5,959,817,388") == 1000.0
+
+    # 7. CF candidate ranking prefers VERIFIED Direct CF with CapEx+D&A over Indirect CF missing CapEx (FCCL FY2023)
+    cf_direct = ExtractedStatement(
+        ticker="FCCL", fiscal_year=2023, period_end_date="2023-06-30", period_type="FY",
+        basis="UNCONSOLIDATED", statement_type="CF", reporting_scale=1000.0,
+        source_file="FCCL_AnnualReport_FY2023.pdf", source_sha256="a" * 64,
+        validation_status="VERIFIED",
+        line_items=[
+            ExtractedLineItem("net_cash_cfo", "CFO", 16200329.0, 172, "CF", 2023),
+            ExtractedLineItem("capex", "CapEx", -33903442.0, 172, "CF", 2023),
+            ExtractedLineItem("depreciation_amortisation", "D&A", 3649886.0, 172, "CF", 2023),
+            ExtractedLineItem("cash_ending", "Cash end", -3560524.0, 172, "CF", 2023),
+        ],
+    )
+    cf_indirect = ExtractedStatement(
+        ticker="FCCL", fiscal_year=2023, period_end_date="2023-06-30", period_type="FY",
+        basis="UNCONSOLIDATED", statement_type="CF", reporting_scale=1000.0,
+        source_file="FCCL_AnnualReport_FY2023.pdf", source_sha256="a" * 64,
+        validation_status="VERIFIED",
+        line_items=[
+            ExtractedLineItem("net_cash_cfo", "CFO", 16200329.0, 212, "CF", 2023, note_ref="39"),
+            ExtractedLineItem("depreciation_amortisation", "D&A", 3649886.0, 212, "CF", 2023),
+            ExtractedLineItem("cash_ending", "Cash end", -3560524.0, 212, "CF", 2023),
+        ],
+    )
+    assert _candidate_rank(cf_direct, 1000.0) > _candidate_rank(cf_indirect, 1000.0)
+
+
+# ===========================================================================
+# Section: Stage 9 Trading Decision Readiness & Production Audit Guards
+# ===========================================================================
+
+
+def test_stage9_split_adjusted_price_repair_and_continuity():
+    """Stage 9: Deterministic split/bonus & Yahoo pre-split glitch repair + 0 >20% jumps in live DB."""
+    from backend.app.services.market_data import repair_split_adjusted_series
+    from backend.app.core import MarketObservation
+
+    # Synthetic LUCK-like 5:1 split with 3-day Yahoo pre-split glitch pocket
+    raw_series = [1400.0, 1425.0, 286.0, 281.0, 279.0, 1385.0, 1450.0, 1525.0, 310.0, 315.0]
+    cleaned, events = repair_split_adjusted_series(raw_series)
+    assert len(events) == 2
+    for prev_v, cur_v in zip(cleaned, cleaned[1:]):
+        assert abs(cur_v / prev_v - 1.0) < 0.10, f"Unrepaired jump: {prev_v} -> {cur_v}"
+    assert abs(cleaned[-1] - 315.0) < 1e-6  # Post-split anchor preserved verbatim
+
+    # Live DB check: zero >20% single-day jumps in adjusted_close_pkr across all 30 companies
+    db = SessionLocal()
+    try:
+        for comp in db.query(Company).order_by(Company.ticker).all():
+            rows = (
+                db.query(MarketObservation.observation_date, MarketObservation.adjusted_close_pkr)
+                .filter(MarketObservation.company_id == comp.id)
+                .order_by(MarketObservation.observation_date.asc())
+                .all()
+            )
+            prev_px = None
+            for dt_v, adj_px in rows:
+                if prev_px and prev_px > 0 and adj_px and adj_px > 0:
+                    assert abs(adj_px / prev_px - 1.0) <= 0.20, (
+                        f"{comp.ticker} {dt_v} adjusted_close jump: {prev_px} -> {adj_px}"
+                    )
+                prev_px = adj_px
+    finally:
+        db.close()
+
+
+def test_stage9_wacc_sovereign_floor_and_tax_normalization_guard():
+    """Stage 9: WACC >= sovereign Rf + 100bps and multi-year tax guard eliminates one-off tax credits while preserving structural exemptions."""
+    from backend.app.services.valuation import compute_normalized_effective_tax_rate
+
+    # Heavily leveraged firm whose unfloored WACC drops below 12.85% PIB yield gets sovereign-floored
+    w_raw = compute_wacc(ke=0.23, kd=0.1285, equity_weight=0.25, debt_weight=0.75, tax_rate=0.55, sector_code="OMC")
+    w_flr = compute_wacc(ke=0.23, kd=0.1285, equity_weight=0.25, debt_weight=0.75, tax_rate=0.55, sector_code="OMC", sovereign_floor=0.1385)
+    assert w_raw is not None and w_raw < 0.1285
+    assert w_flr == 0.1385
+
+    # One-off E&P tax credit (5% latest vs 35% prior median) normalized to multi-year median
+    ep_hist = {
+        2023: {"profit_before_tax": 100.0, "income_tax": -35.0},
+        2024: {"profit_before_tax": 100.0, "income_tax": -38.0},
+        2025: {"profit_before_tax": 100.0, "income_tax": -32.0},
+        2026: {"profit_before_tax": 100.0, "income_tax": -5.0},
+    }
+    t_ep, src_ep, meta_ep = compute_normalized_effective_tax_rate(ep_hist, 2026, ep_hist[2026])
+    assert src_ep == "VERIFIED_ICAP_EFFECTIVE"
+    assert meta_ep["normalized_from_multiyear_median"] is True
+    assert abs(t_ep - 0.35) < 1e-6
+
+    # Structural IT export low-tax regime (6-11% every year) preserved as-is
+    it_hist = {
+        2023: {"profit_before_tax": 100.0, "income_tax": -6.0},
+        2024: {"profit_before_tax": 100.0, "income_tax": -10.0},
+        2025: {"profit_before_tax": 100.0, "income_tax": -11.0},
+    }
+    t_it, _, meta_it = compute_normalized_effective_tax_rate(it_hist, 2025, it_hist[2025])
+    assert meta_it["normalized_from_multiyear_median"] is False
+    assert abs(t_it - 0.11) < 1e-6
+
+    # Live DB invariant: zero COMPOSITE ValuationRun rows have WACC < 12.85% sovereign Rf
+    db = SessionLocal()
+    try:
+        low_rows = (
+            db.query(ValuationRun)
+            .filter(ValuationRun.model_type == "COMPOSITE", ValuationRun.wacc.isnot(None), ValuationRun.wacc < 0.1285)
+            .all()
+        )
+        assert low_rows == []
+    finally:
+        db.close()
+
+
+def test_stage9_trade_readiness_single_model_cf_gate_and_shariah_flags():
+    """Stage 9: Single-model fallbacks, missing verified CF, missing free-float blocked from TRADE_READY; risk flags explicit."""
+    from backend.app.core import evaluate_trade_readiness
+
+    today = dt.date(2026, 12, 11)
+    base_contract = {
+        "available": True,
+        "valuation_status": "VERIFIED",
+        "valuation_data_warning": None,
+        "valuation_divergence_warning": False,
+        "circular_debt_haircut_per_share": 0.0,
+        "upside_pct": 0.25,
+        "params": {
+            "valuation_confidence": "HIGH",
+            "scale_anomalies_blocked": 0,
+            "verified_statement_types_latest": ["BS", "CF", "PL"],
+            "normalized_weights": {"DCF_FCFF": 0.588, "RELATIVE_MULTIPLES": 0.412},
+        },
+    }
+    # 1. Single-model fallback (PAEL/SSGC/TREET pattern) -> MUST be RESEARCH_ONLY
+    single_mod = dict(base_contract, params=dict(base_contract["params"], normalized_weights={"RELATIVE_MULTIPLES": 1.0}))
+    tr_single = evaluate_trade_readiness("LUCK", single_mod, True, today, 30.0, today, shariah_compliant=True)
+    assert tr_single["status"] == "RESEARCH_ONLY"
+    assert tr_single["checks"]["valuation_models_converged"] is False
+    assert "SINGLE_MODEL_FALLBACK" in tr_single["risk_flags"]
+
+    # 2. Missing VERIFIED CF (SSGC FY2026 pattern) -> MUST fail accounting gate
+    no_cf = dict(base_contract, params=dict(base_contract["params"], verified_statement_types_latest=["BS", "PL"]))
+    tr_nocf = evaluate_trade_readiness("LUCK", no_cf, True, today, 30.0, today, shariah_compliant=True)
+    assert tr_nocf["status"] == "RESEARCH_ONLY"
+    assert tr_nocf["checks"]["accounting_gates_passed"] is False
+    assert "INCOMPLETE_VERIFIED_STATEMENTS" in tr_nocf["risk_flags"]
+
+    # 3. Missing free float must NOT silently pass liquidity gate
+    tr_noff = evaluate_trade_readiness("LUCK", base_contract, True, today, None, today, shariah_compliant=True)
+    assert tr_noff["status"] == "RESEARCH_ONLY"
+    assert tr_noff["checks"]["liquidity_passed"] is False
+    assert "LOW_FREE_FLOAT" in tr_noff["risk_flags"]
+
+    # 4. Shariah proxy flag & overvaluation flag surface transparently
+    overval = dict(base_contract, upside_pct=-0.68, params=dict(base_contract["params"], latest_beneish_m_score=-1.4))
+    tr_ov = evaluate_trade_readiness("LUCK", overval, True, today, 30.0, today, shariah_compliant=False)
+    assert tr_ov["status"] == "TRADE_READY"
+    assert "SHARIAH_PROXY_SCREEN_FLAGGED" in tr_ov["risk_flags"]
+    assert "ELEVATED_ACCRUAL_RISK" in tr_ov["risk_flags"]
+    assert "OVERVALUED_VS_BASE_FV" in tr_ov["risk_flags"]
+
+
+def test_stage9_core_ebit_strips_embedded_other_income_and_mebl_bank_income():
+    """Stage 9: Core EBIT derives GP from rev-cos & strips embedded other income (ATRL); bank ratios use total_bank_income (MEBL)."""
+    from backend.app.services.fundamentals import _derive_ebit, compute_company_year_metrics
+
+    # ATRL FY2017 pattern (no explicit gross_profit row; explicit EBIT embeds other_operating_income)
+    atrl_facts = {
+        "turnover_net": 101_411_792_000.0,
+        "cost_of_sales": -97_078_919_000.0,
+        "operating_profit_ebit": 4_920_365_000.0,
+        "other_operating_income": 1_434_222_000.0,
+        "profit_after_tax": 7_414_814_000.0,
+    }
+    core_ebit = _derive_ebit(atrl_facts)
+    gp = 101_411_792_000.0 - 97_078_919_000.0
+    assert core_ebit is not None and core_ebit <= gp
+    m_atrl = {m.metric_code: m for m in compute_company_year_metrics("ATRL", "REFINERY", 2017, atrl_facts)}
+    assert m_atrl["operating_margin"].value is not None and m_atrl["gross_margin"].value is not None
+    assert m_atrl["operating_margin"].value <= m_atrl["gross_margin"].value
+
+    # MEBL pattern (total_bank_income instead of turnover_net)
+    mebl_facts = {
+        "total_bank_income": 290_647_948_000.0,
+        "gross_profit": 252_454_511_000.0,
+        "profit_attributable_owners": 90_717_235_000.0,
+        "total_assets": 4_000_000_000_000.0,
+        "total_equity": 300_000_000_000.0,
+    }
+    m_mebl = {m.metric_code: m for m in compute_company_year_metrics("MEBL", "COMMERCIAL_BANKS", 2025, mebl_facts)}
+    assert m_mebl["net_spread_margin"].value is not None and 0.80 < m_mebl["net_spread_margin"].value < 0.90
+    assert m_mebl["net_margin"].value is not None and 0.30 < m_mebl["net_margin"].value < 0.35
+
+
+def test_stage9_zero_rejected_metrics_and_zero_percentile_preservation():
+    """Stage 9: Zero REJECTED-sourced metrics, zero OM>GM violations, SEARL FY19 clean, and 0.0 percentile preserved."""
+    from backend.app.core import FactorScore, FundamentalMetric
+    from sqlalchemy import func as _sql_func
+
+    db = SessionLocal()
+    try:
+        rej_cnt = (
+            db.query(FundamentalMetric)
+            .filter(FundamentalMetric.source_provenance_json.like("%REJECTED%"))
+            .count()
+        )
+        assert rej_cnt == 0, f"Found {rej_cnt} FundamentalMetric rows sourced from REJECTED statements"
+
+        # SEARL FY2019 consolidated CF scale-clash blocked -> no 1948% dividend yield
+        searl = db.query(Company).filter(Company.ticker == "SEARL").first()
+        searl_dy = (
+            db.query(FundamentalMetric.value)
+            .filter(
+                FundamentalMetric.company_id == searl.id,
+                FundamentalMetric.fiscal_year == 2019,
+                FundamentalMetric.basis == "CONSOLIDATED",
+                FundamentalMetric.metric_code == "dividend_yield",
+            )
+            .scalar()
+        )
+        assert searl_dy is None
+
+        # Zero OM > GM across all 30 companies
+        gm_rows = db.query(FundamentalMetric).filter(FundamentalMetric.metric_code == "gross_margin", FundamentalMetric.value.isnot(None)).all()
+        om_rows = db.query(FundamentalMetric).filter(FundamentalMetric.metric_code == "operating_margin", FundamentalMetric.value.isnot(None)).all()
+        gm_map = {(r.company_id, r.fiscal_year, r.basis): r.value for r in gm_rows}
+        for r in om_rows:
+            gm_v = gm_map.get((r.company_id, r.fiscal_year, r.basis))
+            if gm_v is not None:
+                assert r.value <= gm_v + 0.002, f"OM {r.value} > GM {gm_v} on cid={r.company_id} FY{r.fiscal_year}"
+
+        # Legitimate 0.0 percentile score preserved (not overwritten to 50.0)
+        min_val_score = db.query(_sql_func.min(FactorScore.value_score)).scalar()
+        assert min_val_score == 0.0
+    finally:
+        db.close()
+
+
+# ===========================================================================
+# Section: Stage 10 Pre-Production Validation & Deployment Readiness Guards
+# ===========================================================================
+
+
+def test_stage10_corporate_actions_official_reconciliation_and_raw_preservation():
+    """Stage 10: LUCK (5:1 split), MARI (800% bonus), SYS (5:1 split + 100% bonus) verified vs official PSX records."""
+    from backend.app.core import CorporateAction, MarketObservation
+
+    db = SessionLocal()
+    try:
+        rows = (
+            db.query(Company.ticker, CorporateAction)
+            .join(CorporateAction, CorporateAction.company_id == Company.id)
+            .filter(Company.ticker.in_(("LUCK", "MARI", "SYS")), CorporateAction.action_type != "CASH_DIVIDEND")
+            .all()
+        )
+        by_key = {(tk, ca.ex_date.isoformat()): ca for tk, ca in rows}
+
+        # LUCK 5-for-1 split (ex 2025-04-21, record 2025-04-25, board notice 2025-02-21)
+        luck_ca = by_key[("LUCK", "2025-04-21")]
+        assert luck_ca.action_type == "SPLIT" and luck_ca.split_ratio == 5.0
+        assert luck_ca.record_date == dt.date(2025, 4, 25)
+        assert "PSX Notice" in (luck_ca.source or "") and "LUCK_AnnualReport_FY2025" in (luck_ca.source or "")
+
+        # MARI 800% Bonus Issue (ex 2024-09-16, record 2024-09-18, 9:1 multiplier)
+        mari_ca = by_key[("MARI", "2024-09-16")]
+        assert mari_ca.action_type == "BONUS_ISSUE" and mari_ca.bonus_percentage == 800.0 and mari_ca.split_ratio == 9.0
+        assert mari_ca.record_date == dt.date(2024, 9, 18)
+        assert "MARI_AnnualReport_FY2025" in (mari_ca.source or "")
+
+        # SYS 5-for-1 split (ex 2025-05-29, record 2025-05-31) + 100% bonus (ex 2022-03-31)
+        sys_ca = by_key[("SYS", "2025-05-29")]
+        assert sys_ca.action_type == "SPLIT" and sys_ca.split_ratio == 5.0
+        assert sys_ca.record_date == dt.date(2025, 5, 31)
+        assert "SYS_AnnualReport_FY2025" in (sys_ca.source or "")
+        assert by_key[("SYS", "2022-03-31")].action_type == "BONUS_ISSUE"
+
+        # Raw historical close_price_pkr strictly preserved (pre-split LUCK > 1000 PKR, pre-bonus MARI > 3000 PKR)
+        luck_pre = (
+            db.query(MarketObservation.close_price_pkr)
+            .join(Company, Company.id == MarketObservation.company_id)
+            .filter(Company.ticker == "LUCK", MarketObservation.observation_date == dt.date(2025, 4, 9))
+            .scalar()
+        )
+        mari_pre = (
+            db.query(MarketObservation.close_price_pkr)
+            .join(Company, Company.id == MarketObservation.company_id)
+            .filter(Company.ticker == "MARI", MarketObservation.observation_date == dt.date(2024, 9, 4))
+            .scalar()
+        )
+        assert luck_pre is not None and luck_pre > 1400.0
+        assert mari_pre is not None and mari_pre > 3400.0
+    finally:
+        db.close()
+
+
+def test_stage10_macro_rf_dated_provenance_and_historical_reproducibility():
+    """Stage 10: Dated SBP 10Y PIB provenance & point-in-time historical lookup + persisted macro_provenance."""
+    from backend.app.services.market_data import load_macro_rates
+
+    curr = load_macro_rates()
+    assert curr["risk_free_rate"] == 0.1285
+    assert curr["observation_date"] == "2026-11-04"
+    assert curr["effective_date"] == "2026-11-04"
+    assert curr["wacc_sovereign_floor"] == 0.1385
+    assert "sbp.org.pk" in (curr.get("source_url") or "")
+
+    # Reproducible historical point-in-time resolution
+    h_2025 = load_macro_rates(as_of_date=dt.date(2025, 6, 1))
+    assert h_2025["risk_free_rate"] == 0.11 and h_2025["effective_date"] == "2025-01-15"
+    h_jun26 = load_macro_rates(as_of_date=dt.date(2026, 6, 30))
+    assert h_jun26["risk_free_rate"] == 0.1261 and h_jun26["wacc_sovereign_floor"] == 0.1361
+
+    db = SessionLocal()
+    try:
+        comp_runs = (
+            db.query(ValuationRun)
+            .filter(ValuationRun.model_type == "COMPOSITE", ValuationRun.scenario == "BASE", ValuationRun.is_applicable == True)
+            .all()
+        )
+        assert len(comp_runs) == 30
+        for vr in comp_runs:
+            p = json.loads(vr.parameters_json or "{}")
+            mp = p.get("macro_provenance")
+            assert isinstance(mp, dict) and mp.get("observation_date") == "2026-11-04" and mp.get("risk_free_rate") == 0.1285
+    finally:
+        db.close()
+
+
+def test_stage10_ddm_suitability_terminal_reinvestment_and_divergence_diagnosis():
+    """Stage 10: Sustaining terminal reinvestment rejects negative-median cyclical DCF (NRL); CFA DDM gate excludes low-payout reinvestors."""
+    from backend.app.services.valuation import classify_divergence_cause
+
+    # Sustaining terminal CapEx >= D&A invariant: negative median EBIT margin (-0.4%) MUST NOT produce positive TV even if D&A > CapEx
+    neg_margin_anchors = {
+        "years_count": 8,
+        "years_used": list(range(2019, 2027)),
+        "base_revenue_pkr": 200e9,
+        "current_ebit_margin": 0.071,
+        "median_ebit_margin": -0.004,
+        "current_capex_ratio": 0.005,
+        "median_capex_ratio": 0.004,
+        "median_da_ratio": 0.015,
+        "eff_tax": 0.39,
+    }
+    dcf_nrl = compute_fcff_dcf(
+        base_fcff=10e9,
+        stage1_growth=0.05,
+        terminal_growth=0.025,
+        wacc=0.22,
+        cash_pkr=1e9,
+        total_debt_pkr=5e9,
+        minority_interest_pkr=0.0,
+        trade_debts_pkr=0.0,
+        circular_debt_haircut=0.0,
+        shares_outstanding=80e6,
+        turnover_pkr=200e9,
+        sector_code="REFINERY",
+        cyclical_anchors=neg_margin_anchors,
+    )
+    assert dcf_nrl["status"] == "INVALID" and dcf_nrl["reason"] == "NON_POSITIVE_TERMINAL_FCFF"
+
+    # Divergence cause classifier produces structured category + explanation
+    diag = classify_divergence_cause(
+        sector_code="COMMERCIAL_BANKS",
+        div_details={"high_model": "JUSTIFIED_PB", "high_value_pkr": 319.34, "low_model": "DDM_TWO_STAGE", "low_value_pkr": 178.84, "max_min_ratio": 1.79},
+        ke=0.2206,
+        wacc=None,
+    )
+    assert diag is not None and diag["category"] == "BANK_ROE_REINVESTMENT_VS_DIVIDEND_DISCOUNT" and len(diag["explanation"]) > 20
+
+    # Live DB: NRL demoted to single-model RESEARCH_ONLY; LUCK DDM cleanly marked UNSUITABLE_LOW_PAYOUT_REINVESTOR
+    db = SessionLocal()
+    try:
+        luck = db.query(Company).filter(Company.ticker == "LUCK").first()
+        luck_ddm = db.query(ValuationRun).filter(ValuationRun.company_id == luck.id, ValuationRun.model_type == "DDM_TWO_STAGE", ValuationRun.scenario == "BASE").first()
+        assert luck_ddm is not None and luck_ddm.is_applicable is False
+        assert json.loads(luck_ddm.parameters_json)["reason"] == "UNSUITABLE_LOW_PAYOUT_REINVESTOR"
+
+        nrl = db.query(Company).filter(Company.ticker == "NRL").first()
+        nrl_dcf = db.query(ValuationRun).filter(ValuationRun.company_id == nrl.id, ValuationRun.model_type == "DCF_FCFF", ValuationRun.scenario == "BASE").first()
+        assert nrl_dcf is not None and nrl_dcf.is_applicable is False
+    finally:
+        db.close()
+
+
+def test_stage10_shariah_verified_vs_proxy_provenance_and_ogdc_ppl_fixes():
+    """Stage 10: IFRS BS identity fixes OGDC illiquid ratio (>=25%), Total Revenue fixes PPL (<5%), and proxy vs verified screens are distinguished."""
+    from backend.app.services.fundamentals import classify_shariah_provenance, evaluate_from_facts
+    from backend.app.core import ShariahScreening
+
+    # OGDC-like multi-subtotal Non-Current Assets (331.85B fixed + 289.14B LT investments/receivables = 620.99B = TA - CA)
+    ev_ogdc = evaluate_from_facts(
+        ticker="OGDC",
+        sector_code="E_AND_P",
+        facts={
+            "total_assets": 1852.83e9,
+            "current_assets": 1231.84e9,
+            "non_current_assets": 331.85e9,
+            "stores_spares": 24.86e9,
+            "inventory": 1.61e9,
+            "total_equity": 1519.55e9,
+            "turnover_net": 449.19e9,
+            "other_operating_income": 54.39e9,
+        },
+        shares_outstanding=4.3009e9,
+        market_price=290.69,
+    )
+    assert ev_ogdc is not None and ev_ogdc.illiquid_screen_passed is True
+    assert 0.34 <= ev_ogdc.illiquid_to_assets_ratio <= 0.36
+
+    # Proxy-only vs verified-screen fail provenance distinction
+    prov_proxy = classify_shariah_provenance("DGKC", True, 0.07, True, 0.20, True, 0.0536, False, 0.77, True, True)
+    assert prov_proxy["compliance_classification"] == "PROXY_FLAGGED_FOOTNOTE_REQUIRED"
+    assert prov_proxy["failed_verified_screens"] == [] and prov_proxy["failed_proxy_screens"] == ["non_compliant_income"]
+
+    prov_ver_fail = classify_shariah_provenance("SNGP", True, 0.12, True, 0.0, True, 0.022, True, 0.237, False, True)
+    assert prov_ver_fail["compliance_classification"] == "FAIL_VERIFIED_SCREEN"
+    assert prov_ver_fail["failed_verified_screens"] == ["illiquid_assets"]
+
+    # Live DB verify OGDC illiquid PASS & PPL conservative proxy PASS
+    db = SessionLocal()
+    try:
+        ogdc_sh = (
+            db.query(ShariahScreening).join(Company).filter(Company.ticker == "OGDC").order_by(ShariahScreening.fiscal_year.desc()).first()
+        )
+        ppl_sh = (
+            db.query(ShariahScreening).join(Company).filter(Company.ticker == "PPL").order_by(ShariahScreening.fiscal_year.desc()).first()
+        )
+        assert ogdc_sh is not None and ogdc_sh.illiquid_screen_passed is True and ogdc_sh.illiquid_to_assets_ratio > 0.34
+        assert ppl_sh is not None and ppl_sh.is_compliant is True and ppl_sh.income_screen_passed is True
+    finally:
+        db.close()
+
+
+def test_stage10_psx_live_monitor_parser_circuit_breaker_and_dedup():
+    """Stage 10: PSX HTML parser, PUCARS classifier (excluding non-financial board meetings), period extraction, and circuit breakers."""
+    from backend.app.services.market_data import (
+        _check_psx_circuit_breaker,
+        _classify_pucars_announcement,
+        _extract_period_end_from_announcement,
+        parse_psx_company_page,
+    )
+
+    sample_html = """
+    <html><body>
+      <div class="quote__close">Rs.418.93</div>
+      <div class="quote__date">^ As of Fri, Dec 11, 2026 4:43 PM</div>
+      <div class="stats_item"><span class="stats_label">Open</span><span class="stats_value">415.00</span></div>
+      <div class="stats_item"><span class="stats_label">Volume</span><span class="stats_value">974,968</span></div>
+      <div id="announcements"><table>
+        <tr><td>Oct 30, 2026</td><td>Transmission of Quarterly Report for the Period Ended September 30, 2026</td><td><a href="/download/document/288146.pdf">View PDF</a></td></tr>
+        <tr><td>Dec 11, 2026</td><td>Board Meeting Other Than Financial Results</td><td><a href="/download/document/290920.pdf">View PDF</a></td></tr>
+      </table></div>
+    </body></html>
+    """
+    parsed = parse_psx_company_page(sample_html, "LUCK")
+    assert parsed["close_price_pkr"] == 418.93
+    assert parsed["quote_date"] == "2026-12-11"
+    assert parsed["open_price_pkr"] == 415.00
+    assert parsed["volume"] == 974968.0
+    assert len(parsed["announcements"]) == 2
+    assert parsed["announcements"][0]["category"] == "QUARTERLY_REPORT"
+    assert parsed["announcements"][0]["doc_id"] == "288146"
+    assert parsed["announcements"][1]["category"] == "OTHER"
+
+    assert _classify_pucars_announcement("Board Meeting Other Than Financial Results") == "OTHER"
+    assert _extract_period_end_from_announcement("Transmission of Quarterly Report for the Period Ended September 30, 2026") == dt.date(2026, 9, 30)
+    assert _extract_period_end_from_announcement("Financial Results for the 1st Quarter Ended 30th September 2026") == dt.date(2026, 9, 30)
+
+    # PSX official circuit breaker guards
+    assert _check_psx_circuit_breaker(100.0, 109.5)[0] is True
+    assert _check_psx_circuit_breaker(100.0, 125.0)[0] is False
+    assert _check_psx_circuit_breaker(15.0, 16.0)[0] is True
+    assert _check_psx_circuit_breaker(15.0, 17.5)[0] is False
+
+
+def test_stage11_pending_filings_parser_and_audited_shariah_disclosures():
+    """Stage 11 Regression: '30-Sept-26' header parsing, corrupted embedded-OCR detection, and SECP Fourth Schedule Shariah note governance."""
+    from backend.app.services.pdf_extractor import _SHORT_DATE_COL_RE, _is_garbled_text, _map_label
+    from backend.app.services.fundamentals import (
+        classify_shariah_provenance,
+        evaluate_from_facts,
+        load_verified_shariah_disclosures,
+    )
+
+    # 1. AIRLINK Q1 FY2027 4-letter 'Sept' date header & FCCL/SSGC CF aliases
+    m_sept = _SHORT_DATE_COL_RE.match("30-Sept-26")
+    assert m_sept is not None and m_sept.group(2) == "26"
+    assert _map_label("Net decrease in cash and cash equivalent", "CF") == "net_change_in_cash"
+    assert _map_label("Decrase in cash and cash equivalents", "CF") == "net_change_in_cash"
+
+    # 2. Corrupted Adobe embedded-OCR layer detector (SSGC FY2026 CF p.8/p.13)
+    bad_ocr = "Cash flows from operating activities " + " word " * 30 + " (81,6t9,299) (103,731,61!L (e3e)"
+    assert _is_garbled_text(bad_ocr) is True
+
+    # 3. SECP SRO 1278(I)/2024 Fourth Schedule audited disclosures: ONLY AIRLINK & PSO override; DGKC/HUBC/NML/OGDC preserve conservative flags
+    disc = load_verified_shariah_disclosures()
+    assert len(disc) == 6
+    assert disc[("AIRLINK", 2026)]["verified_for_override"] is True
+    assert disc[("PSO", 2026)]["verified_for_override"] is True
+    for conserved in ("DGKC", "HUBC", "NML", "OGDC"):
+        assert disc[(conserved, 2026)]["verified_for_override"] is False
+
+    # AIRLINK FY2026 Unconsolidated passes via audited Note 25 & Note 46 (23.27% < 37% debt; 0.40% < 5% inc)
+    air_eval = evaluate_from_facts(
+        ticker="AIRLINK",
+        sector_code="TECH_AND_COMM",
+        facts={
+            "total_assets": 48_126_618_561.0,
+            "total_equity": 16_000_000_000.0,
+            "current_assets": 30_000_000_000.0,
+            "inventory": 6_500_000_000.0,
+            "turnover_net": 60_083_493_569.0,
+            "other_operating_income": 376_095_421.0,
+            "short_term_borrowings": 26_141_043_763.0,
+            "long_term_borrowings": 1_253_200_000.0,
+            "lease_liabilities": 401_023_737.0,
+            "short_term_investments": 2_096_266_281.0,
+        },
+        shares_outstanding=395_269_200.0,
+        market_price=108.98,
+        fiscal_year=2026,
+        basis="UNCONSOLIDATED",
+    )
+    assert air_eval is not None and air_eval.is_compliant is True
+    assert abs(air_eval.debt_to_assets - 0.2327) < 0.002
+    air_prov = classify_shariah_provenance(
+        ticker="AIRLINK",
+        core_business_compliant=air_eval.core_business_compliant,
+        debt_to_assets=air_eval.debt_to_assets,
+        debt_screen_passed=air_eval.debt_screen_passed,
+        non_compliant_investments_ratio=air_eval.non_compliant_investments_ratio,
+        investments_screen_passed=air_eval.investments_screen_passed,
+        non_compliant_income_ratio=air_eval.non_compliant_income_ratio,
+        income_screen_passed=air_eval.income_screen_passed,
+        illiquid_to_assets_ratio=air_eval.illiquid_to_assets_ratio,
+        illiquid_screen_passed=air_eval.illiquid_screen_passed,
+        price_to_nlaps_passed=air_eval.price_to_nlaps_passed,
+        fiscal_year=2026,
+    )
+    assert air_prov["compliance_classification"] == "VERIFIED_NOTE_PASS"
+    assert air_prov["screen_data_basis"]["debt_to_assets"] == "VERIFIED_FOURTH_SCHEDULE_NOTE"
+

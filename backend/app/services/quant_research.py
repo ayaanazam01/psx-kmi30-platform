@@ -88,6 +88,38 @@ def _blend_subscores(sub_maps: List[Dict[str, Optional[float]]], tickers: List[s
     return out
 
 
+def _select_preferred_metrics(
+    db: Session,
+    company_id: int,
+    preferred_basis: Optional[str] = None,
+) -> tuple[Optional[int], Optional[str], Dict[str, FundamentalMetric]]:
+    """Deterministically select latest fiscal year & preferred basis FundamentalMetric rows."""
+    q = db.query(FundamentalMetric.fiscal_year, FundamentalMetric.basis).filter(
+        FundamentalMetric.company_id == company_id
+    )
+    pairs = list({(fy, bas) for fy, bas in q.all()})
+    if not pairs:
+        return None, None, {}
+    if preferred_basis and any(b == preferred_basis for _, b in pairs):
+        sel_basis = preferred_basis
+        sel_fy = max(fy for fy, b in pairs if b == sel_basis)
+    else:
+        max_fy = max(fy for fy, _ in pairs)
+        top_bases = [b for fy, b in pairs if fy == max_fy]
+        sel_basis = "CONSOLIDATED" if "CONSOLIDATED" in top_bases else sorted(top_bases)[0]
+        sel_fy = max_fy
+    rows = (
+        db.query(FundamentalMetric)
+        .filter(
+            FundamentalMetric.company_id == company_id,
+            FundamentalMetric.fiscal_year == sel_fy,
+            FundamentalMetric.basis == sel_basis,
+        )
+        .all()
+    )
+    return sel_fy, sel_basis, {r.metric_code: r for r in rows}
+
+
 def run_quant_scoring() -> Dict[str, Any]:
     market_map = {}
     if MARKET_SUMMARY_PATH.exists():
@@ -105,26 +137,6 @@ def run_quant_scoring() -> Dict[str, Any]:
         raw: Dict[str, Dict[str, Any]] = {}
         for comp, sec in rows:
             t = comp.ticker
-            latest = (
-                db.query(FundamentalMetric.fiscal_year, FundamentalMetric.basis)
-                .filter(FundamentalMetric.company_id == comp.id)
-                .order_by(FundamentalMetric.fiscal_year.desc())
-                .first()
-            )
-            mmap: Dict[str, Optional[float]] = {}
-            if latest:
-                fy, basis = latest
-                frows = (
-                    db.query(FundamentalMetric)
-                    .filter(
-                        FundamentalMetric.company_id == comp.id,
-                        FundamentalMetric.fiscal_year == fy,
-                        FundamentalMetric.basis == basis,
-                    )
-                    .all()
-                )
-                mmap = {r.metric_code: (r.value if r.is_applicable else None) for r in frows}
-
             vbase = (
                 db.query(ValuationRun)
                 .filter(
@@ -134,8 +146,18 @@ def run_quant_scoring() -> Dict[str, Any]:
                 )
                 .first()
             )
+            val_basis = None
+            if vbase and vbase.parameters_json:
+                try:
+                    val_basis = json.loads(vbase.parameters_json).get("basis")
+                except Exception:
+                    val_basis = None
+            _, sel_basis, m_objs = _select_preferred_metrics(db, comp.id, preferred_basis=val_basis)
+            mmap: Dict[str, Optional[float]] = {
+                code: (r.value if r.is_applicable else None) for code, r in m_objs.items()
+            }
             mkt = market_map.get(t, {})
-            ttm = compute_company_ttm_snapshot(db, comp, sec.code, market_price_pkr=comp.latest_price_pkr)
+            ttm = compute_company_ttm_snapshot(db, comp, sec.code, preferred_basis=sel_basis, market_price_pkr=comp.latest_price_pkr)
             ttm_pe = ttm.get("ttm_pe") if ttm.get("has_ttm") else None
             ey = (1.0 / ttm_pe) if (ttm_pe and ttm_pe > 0) else ((1.0 / comp.psx_pe_ttm) if (comp.psx_pe_ttm and comp.psx_pe_ttm > 0) else None)
             fcf_pat = ttm.get("fcf_to_pat_conversion") if ttm.get("has_ttm") else mmap.get("cfo_to_net_income")
@@ -149,7 +171,7 @@ def run_quant_scoring() -> Dict[str, Any]:
                 "ey": ey,
                 "roe": roe_val,
                 "roa": mmap.get("roa"),
-                "npm": mmap.get("net_profit_margin"),
+                "npm": mmap.get("net_margin") if mmap.get("net_margin") is not None else mmap.get("net_profit_margin"),
                 "f_score": mmap.get("piotroski_f_score"),
                 "m_score": mmap.get("beneish_m_score"),
                 "z_score": mmap.get("altman_z_prime"),
@@ -244,10 +266,10 @@ def run_quant_scoring() -> Dict[str, Any]:
                 "sector": raw[t]["sector"],
                 "composite_score": comp_score,
                 "completeness": completeness,
-                "value_score": value_score[t] or 50.0,
-                "quality_score": quality_score[t] or 50.0,
-                "momentum_score": momentum_score[t] or 50.0,
-                "low_volatility_score": low_vol_score[t] or 50.0,
+                "value_score": value_score[t] if value_score[t] is not None else 50.0,
+                "quality_score": quality_score[t] if quality_score[t] is not None else 50.0,
+                "momentum_score": momentum_score[t] if momentum_score[t] is not None else 50.0,
+                "low_volatility_score": low_vol_score[t] if low_vol_score[t] is not None else 50.0,
                 "growth_score": growth_score[t],
                 "balance_sheet_score": balance_sheet_score[t],
                 "cash_flow_score": cash_flow_score[t],
@@ -437,30 +459,6 @@ def build_sector_intelligence(db: Optional[Session] = None) -> Dict[str, Any]:
         # Latest preferred metrics & valuations per company
         comp_data: Dict[int, Dict[str, Any]] = {}
         for comp in companies:
-            latest_yr_row = (
-                db.query(FundamentalMetric.fiscal_year, FundamentalMetric.basis)
-                .filter(FundamentalMetric.company_id == comp.id)
-                .order_by(FundamentalMetric.fiscal_year.desc())
-                .first()
-            )
-            m_map: Dict[str, Optional[float]] = {}
-            latest_yr = None
-            if latest_yr_row:
-                latest_yr, basis = latest_yr_row[0], latest_yr_row[1]
-                rows = (
-                    db.query(FundamentalMetric)
-                    .filter(
-                        FundamentalMetric.company_id == comp.id,
-                        FundamentalMetric.fiscal_year.in_([latest_yr, latest_yr - 1]),
-                        FundamentalMetric.basis == basis,
-                    )
-                    .order_by(FundamentalMetric.fiscal_year.desc())
-                    .all()
-                )
-                for r in rows:
-                    if r.is_applicable and r.value is not None and m_map.get(r.metric_code) is None:
-                        m_map[r.metric_code] = r.value
-
             val_base = (
                 db.query(ValuationRun)
                 .filter(
@@ -470,6 +468,31 @@ def build_sector_intelligence(db: Optional[Session] = None) -> Dict[str, Any]:
                 )
                 .first()
             )
+            val_params: Dict[str, Any] = {}
+            if val_base and val_base.parameters_json:
+                try:
+                    val_params = json.loads(val_base.parameters_json)
+                except Exception:
+                    val_params = {}
+            val_basis = val_params.get("basis")
+            latest_yr, basis, m_objs = _select_preferred_metrics(db, comp.id, preferred_basis=val_basis)
+            m_map: Dict[str, Optional[float]] = {
+                code: (r.value if r.is_applicable else None) for code, r in m_objs.items()
+            }
+            if latest_yr and basis:
+                prev_rows = (
+                    db.query(FundamentalMetric)
+                    .filter(
+                        FundamentalMetric.company_id == comp.id,
+                        FundamentalMetric.fiscal_year == latest_yr - 1,
+                        FundamentalMetric.basis == basis,
+                    )
+                    .all()
+                )
+                for r in prev_rows:
+                    if r.is_applicable and r.value is not None and m_map.get(r.metric_code) is None:
+                        m_map[r.metric_code] = r.value
+
             sh = (
                 db.query(ShariahScreening)
                 .filter(ShariahScreening.company_id == comp.id)
@@ -484,35 +507,10 @@ def build_sector_intelligence(db: Optional[Session] = None) -> Dict[str, Any]:
             )
 
             mcap = comp.market_cap_pkr
-            # Compute trailing P/E and P/B dynamically from market cap & fundamental inputs if available
-            pat = None
-            te = None
-            ebitda = None
-            eps_val = None
-            if latest_yr:
-                rows_all = (
-                    db.query(FundamentalMetric)
-                    .filter(
-                        FundamentalMetric.company_id == comp.id,
-                        FundamentalMetric.fiscal_year == latest_yr,
-                        FundamentalMetric.metric_code.in_(["roe", "net_profit_margin", "operating_margin", "debt_to_equity", "current_ratio", "dividend_yield"]),
-                    )
-                    .all()
-                )
-                for r in rows_all:
-                    if r.metric_code not in m_map and r.is_applicable:
-                        m_map[r.metric_code] = r.value
-
-            # Pull P/E from PSX or valuation params
-            pe_val = comp.psx_pe_ttm
-            pb_val = None
-            if val_base and val_base.parameters_json:
-                try:
-                    pj = json.loads(val_base.parameters_json)
-                    cm = pj.get("component_models") or {}
-                    rm = cm.get("RELATIVE_MULTIPLES") or {}
-                except Exception:
-                    pass
+            # Pull P/E from PSX or verified TTM P/E from valuation params
+            ttm_pe = (val_params.get("ttm_metrics") or {}).get("ttm_pe")
+            pe_val = comp.psx_pe_ttm if (comp.psx_pe_ttm and 0 < comp.psx_pe_ttm < 100) else ttm_pe
+            ev_ebitda_val = (val_params.get("ttm_metrics") or {}).get("ttm_ev_ebitda")
 
             mem = memberships.get(comp.id)
             comp_data[comp.id] = {
@@ -524,7 +522,9 @@ def build_sector_intelligence(db: Optional[Session] = None) -> Dict[str, Any]:
                 "market_cap_pkr": mcap,
                 "index_weight_pct": mem.index_weight_pct if mem else None,
                 "latest_fiscal_year": latest_yr,
+                "basis": basis,
                 "pe_ttm": pe_val,
+                "ev_ebitda": ev_ebitda_val,
                 "roe": m_map.get("roe"),
                 "roa": m_map.get("roa"),
                 "net_margin": m_map.get("net_margin") if m_map.get("net_margin") is not None else m_map.get("net_profit_margin"),
@@ -534,8 +534,8 @@ def build_sector_intelligence(db: Optional[Session] = None) -> Dict[str, Any]:
                 "dividend_yield": m_map.get("dividend_yield"),
                 "revenue_growth_yoy": m_map.get("revenue_growth_yoy"),
                 "piotroski_f_score": m_map.get("piotroski_f_score"),
-                "intrinsic_base_pkr": val_base.intrinsic_value_pkr if val_base else None,
-                "margin_of_safety": val_base.margin_of_safety if val_base else None,
+                "intrinsic_base_pkr": val_base.intrinsic_value_pkr if (val_base and val_base.is_applicable) else None,
+                "margin_of_safety": val_base.margin_of_safety if (val_base and val_base.is_applicable) else None,
                 "classification": val_base.classification if val_base else "Insufficient Data",
                 "shariah_compliant": sh.is_compliant if sh else None,
                 "composite_score": fscore.composite_score if fscore else None,
@@ -567,6 +567,7 @@ def build_sector_intelligence(db: Optional[Session] = None) -> Dict[str, Any]:
                 "total_index_weight_pct": round(tot_wt, 2),
                 "medians": {
                     "pe_ttm": _median_or_none([p["pe_ttm"] for p in peers if p["pe_ttm"] and 0 < p["pe_ttm"] < 80]),
+                    "ev_ebitda": _median_or_none([p["ev_ebitda"] for p in peers if p.get("ev_ebitda") and 0 < p["ev_ebitda"] < 50]),
                     "roe": _median_or_none([p["roe"] for p in peers]),
                     "roa": _median_or_none([p["roa"] for p in peers]),
                     "net_margin": _median_or_none([p["net_margin"] for p in peers]),
@@ -574,6 +575,7 @@ def build_sector_intelligence(db: Optional[Session] = None) -> Dict[str, Any]:
                     "debt_to_equity": _median_or_none([p["debt_to_equity"] for p in peers]),
                     "current_ratio": _median_or_none([p["current_ratio"] for p in peers]),
                     "dividend_yield": _median_or_none([p["dividend_yield"] for p in peers]),
+                    "margin_of_safety": _median_or_none([p["margin_of_safety"] for p in peers]),
                 },
                 "domain_profile": profile,
                 "peers": sorted(peers, key=lambda x: -(x["market_cap_pkr"] or 0.0)),
@@ -625,24 +627,16 @@ def synthesize_company_research(db: Session, ticker: str) -> Dict[str, Any]:
 
     stmts = (
         db.query(FinancialStatement)
-        .filter(FinancialStatement.company_id == comp.id)
+        .filter(
+            FinancialStatement.company_id == comp.id,
+            FinancialStatement.period_type.in_(("FY", "ANNUAL")),
+            FinancialStatement.validation_status != "REJECTED",
+        )
         .order_by(FinancialStatement.fiscal_year.asc())
         .all()
     )
     years_cov = sorted({s.fiscal_year for s in stmts})
     latest_yr = years_cov[-1] if years_cov else None
-
-    # Latest metrics map
-    m_rows = (
-        db.query(FundamentalMetric)
-        .filter(FundamentalMetric.company_id == comp.id)
-        .order_by(FundamentalMetric.fiscal_year.desc())
-        .all()
-    )
-    latest_metrics: Dict[str, FundamentalMetric] = {}
-    for r in m_rows:
-        if r.fiscal_year == latest_yr and r.metric_code not in latest_metrics:
-            latest_metrics[r.metric_code] = r
 
     val_runs = (
         db.query(ValuationRun)
@@ -654,6 +648,13 @@ def synthesize_company_research(db: Session, ticker: str) -> Dict[str, Any]:
     bear_val = val_by_key.get(("COMPOSITE", "BEAR"))
     bull_val = val_by_key.get(("COMPOSITE", "BULL"))
     contract = extract_composite_contract(db, comp.id, base_val, latest_price_pkr=comp.latest_price_pkr)
+
+    # Latest metrics map aligned strictly to preferred valuation basis
+    latest_yr_m, pref_basis_m, latest_metrics = _select_preferred_metrics(
+        db, comp.id, preferred_basis=contract.get("basis")
+    )
+    if latest_yr_m is not None:
+        latest_yr = latest_yr_m
 
     shariah = (
         db.query(ShariahScreening)
@@ -677,8 +678,8 @@ def synthesize_company_research(db: Session, ticker: str) -> Dict[str, Any]:
 
     roe = _m("roe")
     roa = _m("roa")
-    gpm = _m("gross_profit_margin")
-    npm = _m("net_profit_margin")
+    gpm = _m("gross_margin") if _m("gross_margin") is not None else _m("gross_profit_margin")
+    npm = _m("net_margin") if _m("net_margin") is not None else _m("net_profit_margin")
     de = _m("debt_to_equity")
     cr = _m("current_ratio")
     rev_g = _m("revenue_growth_yoy")
@@ -752,9 +753,12 @@ def synthesize_company_research(db: Session, ticker: str) -> Dict[str, Any]:
         "sector_code": sec_code,
         "sector_name": sec.name if sec else sec_code,
         "latest_fiscal_year": latest_yr,
+        "basis": contract.get("basis") or pref_basis_m,
+        "base_period": contract.get("base_period"),
         "years_covered": years_cov,
         "thesis_summary": thesis_summary,
         "valuation_classification": contract["classification"],
+        "valuation_confidence": (contract.get("params") or {}).get("valuation_confidence"),
         "statement_validation_status": contract["statement_validation_status"],
         "valuation_status": contract["valuation_status"],
         "fiscal_year_used": contract["fiscal_year_used"],
@@ -779,6 +783,17 @@ def synthesize_company_research(db: Session, ticker: str) -> Dict[str, Any]:
             "composite_score": factor.composite_score if factor else None,
             "kmi30_rank": factor.kmi30_rank if factor else None,
             "sector_rank": factor.sector_rank if factor else None,
+            "data_completeness_score": factor.data_completeness_score if factor else None,
+            "pillars": {
+                "cash_flow_score": factor.cash_flow_score,
+                "growth_score": factor.growth_score,
+                "value_score": factor.value_score,
+                "quality_score": factor.quality_score,
+                "momentum_score": factor.momentum_score,
+                "balance_sheet_score": factor.balance_sheet_score,
+                "dividend_score": factor.dividend_score,
+                "low_volatility_score": factor.low_volatility_score,
+            } if factor else None,
         },
         "shariah_status": {
             "is_compliant": shariah.is_compliant if shariah else None,

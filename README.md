@@ -9,7 +9,7 @@ Clean-room institutional equity research, fundamental analysis, Shariah complian
 
 ## Core Architecture
 
-- **Backend (`backend/app/`):** FastAPI + Pydantic v2 + SQLAlchemy 2.0 + Alembic (`14` relational ORM tables consolidated in `core.py`, `2` balanced router modules in `api/`, and `7` flat domain service modules under `services/`).
+- **Backend (`backend/app/`):** FastAPI + Pydantic v2 + SQLAlchemy 2.0 + Alembic (`15` relational ORM tables consolidated in `core.py` including `statement_audit_log`, `2` balanced router modules in `api/`, and `7` flat domain service modules under `services/`).
 - **Database:** SQLite (`sqlite:///./data/psx_kmi30.db` with `WAL` mode & `PRAGMA foreign_keys=ON`), automatically copied to `/tmp/` on Vercel serverless cold start for read-only filesystem safety.
 - **Document Extraction & OCR:** PyMuPDF coordinate-clustering parser (`pdf_extractor.py`) with multi-page landscape spread splitting, cumulative YTD quarterly disambiguation, and `Tesseract OCR v5` fallback calibrated against PSX Data Portal benchmarks and audited by BS/PL/CF identity gates.
 - **Quant & Valuation:** Pakistan-adjusted CAPM/WACC, through-the-cycle margin-faded FCFF DCF, 2-stage DDM, Bank RIM / Justified P/B (`MEBL`), circular-debt haircuts, and PSX-calibrated 8-pillar quant scoring (Cash Flow 20%, Growth 20%, Value 16%, Quality 14%, Momentum 10%, Balance Sheet 7%, Dividend 7%, Low Volatility 6%).
@@ -69,7 +69,7 @@ npm.cmd run dev -- --host 127.0.0.1 --port 5173
 ## Automated Tests & Production Build
 
 ```powershell
-# Backend test suite (152 unit, invariant, Shariah, valuation, quant/ML, golden & API tests)
+# Backend test suite (170 unit, invariant, dual frozen blind/OCR benchmarks, provenance, Shariah, valuation, quant/ML, golden & API tests)
 python -m pytest -v backend/tests/
 
 # Frontend unit tests, strict TypeScript check & production bundle
@@ -87,7 +87,7 @@ npm.cmd run build
 |---|---|
 | `api/index.py` | Vercel serverless Python entrypoint exporting FastAPI `app` |
 | `backend/app/main.py` | FastAPI application factory, CORS, `/api/v1/health`, `/api/v1/system/status` |
-| `backend/app/core.py` | Settings, centralized `ROOT_DIR`, SQLite/Vercel `/tmp` session, 14 ORM models, Pydantic valuation contracts |
+| `backend/app/core.py` | Settings, centralized `ROOT_DIR`, SQLite/Vercel `/tmp` session, 15 ORM models (incl. `StatementAuditLog`), Pydantic valuation contracts |
 | `backend/app/api/fundamentals_and_valuation.py` | Company overview, memo, provenance, financials, ratios, Shariah, valuation & DCF simulation routes |
 | `backend/app/api/market_and_research.py` | Universe, dashboard, macro, market prices, screener, sectors, compare, ML, quality & report download routes |
 | `backend/app/services/ingestion.py` | Phase 1 KMI-30 universe/manifest builder + Phase 2 annual/quarterly PDF persistence orchestrator |
@@ -98,7 +98,7 @@ npm.cmd run build
 | `backend/app/services/quant_research.py` | 8-pillar quant ranker (lazy NumPy) + sector intelligence & company equity research memo synthesis |
 | `backend/app/services/ml_pipeline.py` | Point-in-time panel, 12-fold purged walk-forward CV, Ridge/ElasticNet/RF/XGBoost & SHAP attribution |
 | `backend/migrations/` | Retained Alembic schema migration environment (`env.py`, `canonical_schema_v1.py`) |
-| `backend/tests/` | Consolidated `test_engines.py` & `test_integration_and_golden.py` (`152` tests) + `psx_golden_dataset.json` |
+| `backend/tests/` | Consolidated `test_engines.py` & `test_integration_and_golden.py` (`168` tests) + `psx_golden_dataset.json` + frozen `independent_frozen_blind_benchmark.json` |
 | `frontend/src/components/ui.tsx` | Consolidated `AppLayout`, `ProvenanceDrawer` & `ValuationComponents` |
 | `frontend/src/pages/` | 4 domain modules (`MarketPages`, `CompanyPages`, `ValuationSectorPages`, `ResearchSystemPages`) serving all 14 routes |
 | `scripts/run_pipeline.py` | Idempotent master orchestrator for Phases 1–8 |

@@ -5,21 +5,24 @@ import { Link } from 'react-router-dom';
 import { Bar, BarChart, Cell, Legend, Pie, PieChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { ArrowUpRight, Layers, ShieldCheck, TrendingUp, Activity, Search, ArrowDownUp } from 'lucide-react';
 import { classificationBadge, classificationLabel, endpoints, fmtNum, fmtPKRCompact, fmtPct, apiUrl, fmtPKR, fmtUpsidePct, sortNullLast, type ScreenerRow } from '../api/client';
-import { useState, useMemo } from 'react';
-import { QualityStatusBadge } from '../components/ui';
+import { useState, useMemo, Fragment } from 'react';
+import { TradeReadinessBadge } from '../components/ui';
 
 // --- MarketOverviewPage.tsx ---
 
 const COLORS = ['#10b981', '#0ea5e9', '#6366f1', '#f59e0b', '#ec4899', '#8b5cf6', '#14b8a6', '#f43f5e'];
 
 export function MarketOverviewPage({ onSelectTicker }: { onSelectTicker: (t: string) => void }) {
-  const { data: dash, isLoading } = useQuery({
+  const { data: dash, isLoading, isError } = useQuery({
     queryKey: ['dashboard'],
     queryFn: endpoints.dashboard,
   });
 
   if (isLoading) {
     return <div className="p-8 text-slate-400 font-mono text-sm">Loading KMI-30 Market Intelligence...</div>;
+  }
+  if (isError || !dash) {
+    return <div className="p-8 text-rose-400 font-mono text-sm">Failed to load KMI-30 Market Intelligence. Verify API connectivity.</div>;
   }
 
   const distData = Object.entries(dash?.valuation_distribution || {}).map(([name, value]) => ({
@@ -95,17 +98,21 @@ export function MarketOverviewPage({ onSelectTicker }: { onSelectTicker: (t: str
 
         <div className="bg-[#111827] border border-slate-800 rounded-xl p-4">
           <div className="flex items-center justify-between text-slate-400 text-xs">
-            <span>Screening Candidates (Valuation Methods Disagree)</span>
+            <span>Valuation &amp; Decision Readiness</span>
             <TrendingUp className="w-4 h-4 text-emerald-400" />
           </div>
           <div className="text-2xl font-bold font-mono text-white mt-2">
-            {dash?.valuation_distribution?.['Potentially Undervalued'] ?? 0}
+            {dash?.valuation_distribution?.['Potentially Undervalued'] ?? 0}{' '}
+            <span className="text-xs font-normal text-slate-400">Undervalued</span>
           </div>
-          <div className="text-[11px] text-slate-400 mt-1">
-            Strict &ge;25% Margin of Safety + Quality Gate
+          <div className="text-[11px] text-slate-300 mt-1">
+            Trade-Ready (Data/Liq):{' '}
+            <span className="font-mono text-emerald-300 font-semibold">
+              {dash?.trade_readiness_summary?.trade_ready_count ?? 0} / {dash?.constituents_count ?? 30}
+            </span>
           </div>
           <div className="text-[10px] font-mono text-slate-500 mt-0.5">
-            {dash?.valuation_metadata?.methodology_version ?? 'v1.0.0'} &middot; COMPOSITE
+            {dash?.valuation_metadata?.methodology_version ?? 'v2.1.0'} &middot; &ge;25% MoS + Multi-Model Gate
           </div>
         </div>
 
@@ -285,9 +292,22 @@ export function MarketOverviewPage({ onSelectTicker }: { onSelectTicker: (t: str
                             : 'N/A'}
                         </td>
                         <td className="py-2 font-sans space-y-0.5">
-                          <div className="text-[10px] font-mono text-slate-300">{formatMethod('DCF_FCFF', 'DCF')}</div>
-                          <div className="text-[10px] font-mono text-slate-300">{formatMethod('RELATIVE_MULTIPLES', 'Rel.Mult')}</div>
-                          <div className="text-[10px] font-mono text-slate-300">{formatMethod('DDM_TWO_STAGE', 'DDM')}</div>
+                          {c.sector_code === 'COMMERCIAL_BANKS' ? (
+                            <>
+                              <div className="text-[10px] font-mono text-slate-300">{formatMethod('RESIDUAL_INCOME', 'RIM')}</div>
+                              <div className="text-[10px] font-mono text-slate-300">{formatMethod('JUSTIFIED_PB', 'Just.P/B')}</div>
+                              <div className="text-[10px] font-mono text-slate-300">{formatMethod('DDM_TWO_STAGE', 'DDM')}</div>
+                            </>
+                          ) : (
+                            <>
+                              <div className="text-[10px] font-mono text-slate-300">{formatMethod('DCF_FCFF', 'DCF')}</div>
+                              <div className="text-[10px] font-mono text-slate-300">{formatMethod('RELATIVE_MULTIPLES', 'Rel.Mult')}</div>
+                              <div className="text-[10px] font-mono text-slate-300">{formatMethod('DDM_TWO_STAGE', 'DDM')}</div>
+                            </>
+                          )}
+                          <div className="pt-0.5">
+                            <TradeReadinessBadge status={c.trade_readiness_status} reasons={c.trade_readiness_reasons} compact />
+                          </div>
                           {c.method_disagreement ? (
                             <span className="inline-block mt-0.5 px-1.5 py-0.5 text-[10px] font-mono rounded bg-amber-500/15 text-amber-300 border border-amber-500/30">
                               Method Disagreement ({fmtNum(c.dispersion_ratio, 1)}x)
@@ -350,13 +370,15 @@ export function MarketOverviewPage({ onSelectTicker }: { onSelectTicker: (t: str
 export function ConstituentExplorerPage({ onSelectTicker }: { onSelectTicker: (t: string) => void }) {
   const [search, setSearch] = useState('');
   const [sectorFilter, setSectorFilter] = useState('ALL');
+  const [readinessFilter, setReadinessFilter] = useState('ALL');
 
-  const { data, isLoading } = useQuery({
+  const { data, isLoading, isError } = useQuery({
     queryKey: ['universe'],
     queryFn: endpoints.universe,
   });
 
   if (isLoading) return <div className="p-8 text-slate-400 font-mono text-sm">Loading KMI-30 Universe...</div>;
+  if (isError || !data) return <div className="p-8 text-rose-400 font-mono text-sm">Failed to load KMI-30 constituent universe.</div>;
 
   const list = data?.constituents || [];
   const sectors: string[] = Array.from(new Set(list.map((c: any) => c.sector_name)));
@@ -365,7 +387,8 @@ export function ConstituentExplorerPage({ onSelectTicker }: { onSelectTicker: (t
     const q = search.trim().toLowerCase();
     const matchesQ = !q || c.ticker.toLowerCase().includes(q) || c.name.toLowerCase().includes(q);
     const matchesSec = sectorFilter === 'ALL' || c.sector_name === sectorFilter;
-    return matchesQ && matchesSec;
+    const matchesReady = readinessFilter === 'ALL' || c.trade_readiness_status === readinessFilter;
+    return matchesQ && matchesSec && matchesReady;
   });
 
   return (
@@ -399,6 +422,15 @@ export function ConstituentExplorerPage({ onSelectTicker }: { onSelectTicker: (t
             </option>
           ))}
         </select>
+        <select
+          value={readinessFilter}
+          onChange={(e) => setReadinessFilter(e.target.value)}
+          className="bg-[#111827] border border-slate-800 rounded-lg px-3 py-2 text-xs text-white"
+        >
+          <option value="ALL">All Readiness States</option>
+          <option value="TRADE_READY">TRADE_READY (Data/Liq Verified)</option>
+          <option value="RESEARCH_ONLY">RESEARCH_ONLY</option>
+        </select>
       </div>
 
       <div className="bg-[#111827] border border-slate-800 rounded-xl overflow-hidden">
@@ -411,13 +443,12 @@ export function ConstituentExplorerPage({ onSelectTicker }: { onSelectTicker: (t
                 <th className="px-4 py-3">Sector</th>
                 <th className="px-4 py-3 text-right">Price</th>
                 <th className="px-4 py-3 text-right">Mkt Cap</th>
-                <th className="px-4 py-3 text-right">Weight %</th>
                 <th className="px-4 py-3 text-right">Base Fair Val</th>
                 <th className="px-4 py-3 text-right">MoS</th>
-                <th className="px-4 py-3">Quality Gate</th>
-                <th className="px-4 py-3">Classification</th>
+                <th className="px-4 py-3">Period / Basis</th>
+                <th className="px-4 py-3">Readiness</th>
+                <th className="px-4 py-3">Valuation Stance</th>
                 <th className="px-4 py-3 text-right">Rank</th>
-                <th className="px-4 py-3 text-center">Years</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-800/60">
@@ -436,15 +467,18 @@ export function ConstituentExplorerPage({ onSelectTicker }: { onSelectTicker: (t
                   <td className="px-4 py-2.5 text-slate-400">{c.sector_name}</td>
                   <td className="px-4 py-2.5 text-right font-mono">{fmtNum(c.latest_price_pkr)}</td>
                   <td className="px-4 py-2.5 text-right font-mono">{fmtPKRCompact(c.market_cap_pkr)}</td>
-                  <td className="px-4 py-2.5 text-right font-mono">{fmtNum(c.index_weight_pct)}%</td>
                   <td className="px-4 py-2.5 text-right font-mono text-white">
                     {fmtPKR(c.fair_value ?? c.base_intrinsic_value_pkr)}
                   </td>
                   <td className="px-4 py-2.5 text-right font-mono text-emerald-300">
                     {c.margin_of_safety !== null && c.margin_of_safety !== undefined ? fmtPct(c.margin_of_safety) : '—'}
                   </td>
+                  <td className="px-4 py-2.5 font-mono text-[10px] text-slate-300">
+                    <div>{c.base_period || (c.fiscal_year_used ? `FY${c.fiscal_year_used}` : 'N/A')}</div>
+                    <div className="text-slate-500">{c.basis ? c.basis.slice(0, 4) : '—'} &middot; {c.years_covered?.length ?? 0}y</div>
+                  </td>
                   <td className="px-4 py-2.5">
-                    <QualityStatusBadge status={c.valuation_status} fiscalYearUsed={c.fiscal_year_used} compact />
+                    <TradeReadinessBadge status={c.trade_readiness_status} reasons={c.trade_readiness_reasons} compact />
                   </td>
                   <td className="px-4 py-2.5">
                     <span className={`px-2 py-0.5 text-[10px] rounded border ${classificationBadge(c.classification)}`}>
@@ -453,9 +487,6 @@ export function ConstituentExplorerPage({ onSelectTicker }: { onSelectTicker: (t
                   </td>
                   <td className="px-4 py-2.5 text-right font-mono">
                     {c.kmi30_rank ? `#${c.kmi30_rank}` : 'N/A'}
-                  </td>
-                  <td className="px-4 py-2.5 text-center font-mono text-slate-400">
-                    {c.years_covered?.length ?? 0}y
                   </td>
                 </tr>
               ))}
@@ -492,17 +523,20 @@ type SortKey =
 export function UndervaluationScreenerPage({ onSelectTicker }: { onSelectTicker: (t: string) => void }) {
   const [sector, setSector] = useState('');
   const [classification, setClassification] = useState('');
+  const [tradeReadiness, setTradeReadiness] = useState('');
   const [shariahOnly, setShariahOnly] = useState(false);
   const [minMos, setMinMos] = useState<string>('');
   const [sortBy, setSortBy] = useState<SortKey>('composite_score');
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>('desc');
+  const [expandedTicker, setExpandedTicker] = useState<string | null>(null);
 
-  const { data, isLoading } = useQuery({
-    queryKey: ['screener', sector, classification, shariahOnly, minMos, sortBy, sortDir],
+  const { data, isLoading, isError } = useQuery({
+    queryKey: ['screener', sector, classification, tradeReadiness, shariahOnly, minMos, sortBy, sortDir],
     queryFn: () =>
       endpoints.screener({
         sector: sector || undefined,
         classification: classification || undefined,
+        trade_readiness: tradeReadiness || undefined,
         shariah_only: shariahOnly,
         min_mos: minMos !== '' ? Number(minMos) / 100 : undefined,
         sort_by: sortBy,
@@ -563,12 +597,22 @@ export function UndervaluationScreenerPage({ onSelectTicker }: { onSelectTicker:
           onChange={(e) => setClassification(e.target.value)}
           className="bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-white"
         >
-          <option value="">All Valuation Classes</option>
+          <option value="">All Valuation Stances</option>
           <option value="Potentially Undervalued">Potentially Undervalued</option>
           <option value="Approximately Fairly Valued">Approximately Fairly Valued</option>
           <option value="Potentially Overvalued">Potentially Overvalued</option>
           <option value="High Uncertainty">High Uncertainty</option>
           <option value="Insufficient Verified Data">Insufficient Verified Data</option>
+        </select>
+
+        <select
+          value={tradeReadiness}
+          onChange={(e) => setTradeReadiness(e.target.value)}
+          className="bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-white"
+        >
+          <option value="">All Readiness States</option>
+          <option value="TRADE_READY">TRADE_READY Only</option>
+          <option value="RESEARCH_ONLY">RESEARCH_ONLY</option>
         </select>
 
         <input
@@ -621,8 +665,14 @@ export function UndervaluationScreenerPage({ onSelectTicker }: { onSelectTicker:
 
       {isLoading ? (
         <div className="p-8 text-slate-400 font-mono text-sm">Running Screener...</div>
+      ) : isError ? (
+        <div className="p-8 text-rose-400 font-mono text-sm">Failed to run screener query.</div>
       ) : (
         <div className="bg-[#111827] border border-slate-800 rounded-xl overflow-hidden">
+          <div className="px-4 py-2 bg-slate-900/60 border-b border-slate-800 text-[11px] text-slate-400 flex flex-wrap justify-between gap-2">
+            <span>Click any row to expand its exact 8-pillar ranking attribution, failed readiness gates, and risk flags.</span>
+            <span className="font-mono">{sortedRows.length} constituents matched</span>
+          </div>
           <div className="overflow-x-auto">
             <table className="w-full text-xs">
               <thead>
@@ -630,7 +680,7 @@ export function UndervaluationScreenerPage({ onSelectTicker }: { onSelectTicker:
                   <th className="px-3 py-3">#</th>
                   <th className="px-3 py-3">Ticker</th>
                   <th className="px-3 py-3">Sector</th>
-                  <th className="px-3 py-3">Quality Gate</th>
+                  <th className="px-3 py-3">Readiness</th>
                   <th className="px-3 py-3 text-right cursor-pointer hover:text-white" onClick={() => toggleSort('composite_score')}>
                     Composite
                   </th>
@@ -645,52 +695,113 @@ export function UndervaluationScreenerPage({ onSelectTicker }: { onSelectTicker:
                     MoS
                   </th>
                   <th className="px-3 py-3 text-right">F-Score</th>
-                  <th className="px-3 py-3">Signal</th>
+                  <th className="px-3 py-3">Valuation Stance</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-800/60 font-mono">
                 {sortedRows.map((r) => {
                   const isBlocked = r.valuation_status === 'INSUFFICIENT_VERIFIED_DATA' || r.fair_value === null;
                   const upsidePos = (r.upside_pct ?? 0) >= 0;
+                  const isExpanded = expandedTicker === r.ticker;
+                  const pillars: [string, number | null | undefined][] = [
+                    ['Cash Flow (20%)', r.cash_flow_score],
+                    ['Growth (20%)', r.growth_score],
+                    ['Value (16%)', r.value_score],
+                    ['Quality (14%)', r.quality_score],
+                    ['Momentum (10%)', r.momentum_score],
+                    ['Balance Sheet (7%)', r.balance_sheet_score],
+                    ['Dividend (7%)', r.dividend_score],
+                    ['Low Vol (6%)', r.low_volatility_score],
+                  ];
                   return (
-                    <tr key={r.ticker} className={`hover:bg-slate-800/40 ${isBlocked ? 'opacity-75' : ''}`}>
-                      <td className="px-3 py-2.5 text-slate-400">{r.kmi30_rank ?? '-'}</td>
-                      <td className="px-3 py-2.5 font-bold">
-                        <Link
-                          to={`/valuation/${r.ticker}`}
-                          onClick={() => onSelectTicker(r.ticker)}
-                          className="text-emerald-300 hover:underline"
-                        >
-                          {r.ticker}
-                        </Link>
-                      </td>
-                      <td className="px-3 py-2.5 font-sans text-slate-400">{r.sector_name}</td>
-                      <td className="px-3 py-2.5 font-sans">
-                        <QualityStatusBadge
-                          status={r.valuation_status}
-                          fiscalYearUsed={r.fiscal_year_used}
-                          warning={r.valuation_data_warning}
-                          compact
-                        />
-                      </td>
-                      <td className="px-3 py-2.5 text-right font-bold text-white">{fmtNum(r.composite_score, 1)}</td>
-                      <td className="px-3 py-2.5 text-right text-slate-300">{fmtNum(r.price_pkr)}</td>
-                      <td className={`px-3 py-2.5 text-right ${isBlocked ? 'text-rose-300/80' : 'text-white font-semibold'}`}>
-                        {isBlocked ? 'Withheld' : fmtPKR(r.fair_value)}
-                      </td>
-                      <td className={`px-3 py-2.5 text-right ${isBlocked ? 'text-slate-500' : upsidePos ? 'text-emerald-300' : 'text-rose-300'}`}>
-                        {isBlocked ? '—' : fmtUpsidePct(r.upside_pct)}
-                      </td>
-                      <td className="px-3 py-2.5 text-right text-slate-300">
-                        {isBlocked ? '—' : fmtPct(r.margin_of_safety)}
-                      </td>
-                      <td className="px-3 py-2.5 text-right">{r.piotroski_f_score ?? '-'}</td>
-                      <td className="px-3 py-2.5 font-sans">
-                        <span className={`px-2 py-0.5 text-[10px] rounded border ${classificationBadge(r.classification)}`}>
-                          {r.classification}
-                        </span>
-                      </td>
-                    </tr>
+                    <Fragment key={r.ticker}>
+                      <tr
+                        onClick={() => setExpandedTicker(isExpanded ? null : r.ticker)}
+                        className={`cursor-pointer hover:bg-slate-800/40 ${isBlocked ? 'opacity-75' : ''} ${isExpanded ? 'bg-slate-800/50' : ''}`}
+                      >
+                        <td className="px-3 py-2.5 text-slate-400">{r.kmi30_rank ?? '-'}</td>
+                        <td className="px-3 py-2.5 font-bold">
+                          <Link
+                            to={`/valuation/${r.ticker}`}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onSelectTicker(r.ticker);
+                            }}
+                            className="text-emerald-300 hover:underline"
+                          >
+                            {r.ticker}
+                          </Link>
+                          <div className="text-[9px] text-slate-500 font-normal">
+                            {r.base_period || `FY${r.fiscal_year_used ?? '?'}`}
+                          </div>
+                        </td>
+                        <td className="px-3 py-2.5 font-sans text-slate-400">{r.sector_name}</td>
+                        <td className="px-3 py-2.5 font-sans">
+                          <TradeReadinessBadge
+                            status={r.trade_readiness_status}
+                            reasons={r.trade_readiness_reasons}
+                            compact
+                          />
+                        </td>
+                        <td className="px-3 py-2.5 text-right font-bold text-white">{fmtNum(r.composite_score, 1)}</td>
+                        <td className="px-3 py-2.5 text-right text-slate-300">{fmtNum(r.price_pkr)}</td>
+                        <td className={`px-3 py-2.5 text-right ${isBlocked ? 'text-rose-300/80' : 'text-white font-semibold'}`}>
+                          {isBlocked ? 'Withheld' : fmtPKR(r.fair_value)}
+                        </td>
+                        <td className={`px-3 py-2.5 text-right ${isBlocked ? 'text-slate-500' : upsidePos ? 'text-emerald-300' : 'text-rose-300'}`}>
+                          {isBlocked ? '—' : fmtUpsidePct(r.upside_pct)}
+                        </td>
+                        <td className="px-3 py-2.5 text-right text-slate-300">
+                          {isBlocked ? '—' : fmtPct(r.margin_of_safety)}
+                        </td>
+                        <td className="px-3 py-2.5 text-right">{r.piotroski_f_score ?? '-'}</td>
+                        <td className="px-3 py-2.5 font-sans">
+                          <span className={`px-2 py-0.5 text-[10px] rounded border ${classificationBadge(r.classification)}`}>
+                            {r.classification}
+                          </span>
+                        </td>
+                      </tr>
+                      {isExpanded && (
+                        <tr className="bg-slate-900/90">
+                          <td colSpan={11} className="px-4 py-3 font-sans">
+                            <div className="space-y-2.5">
+                              <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                                <span className="text-emerald-300 font-semibold">
+                                  {r.ticker} &mdash; Why Rank #{r.kmi30_rank ?? '?'} (Composite {fmtNum(r.composite_score, 1)} / 100 | Pillar Coverage {fmtPct(r.data_completeness_score, 0)})
+                                </span>
+                                <span className="font-mono text-slate-400">
+                                  Basis: {r.basis || 'VERIFIED'} | Confidence: {r.valuation_confidence || 'N/A'} | Data Gate: {r.valuation_status}
+                                </span>
+                              </div>
+                              <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-2 font-mono text-[10px]">
+                                {pillars.map(([label, score]) => (
+                                  <div key={label} className="bg-[#0d1320] border border-slate-800 rounded p-2">
+                                    <div className="text-slate-400 truncate">{label}</div>
+                                    <div className="text-white font-bold text-xs mt-0.5">
+                                      {score !== null && score !== undefined ? fmtNum(score, 1) : 'N/A'}
+                                    </div>
+                                  </div>
+                                ))}
+                              </div>
+                              {r.trade_readiness_reasons && r.trade_readiness_reasons.length > 0 && (
+                                <div className="text-[11px] text-amber-300/90">
+                                  <strong>Readiness Gate Notes:</strong> {r.trade_readiness_reasons.join(' • ')}
+                                </div>
+                              )}
+                              {r.risk_flags && r.risk_flags.length > 0 && (
+                                <div className="flex flex-wrap gap-1.5">
+                                  {r.risk_flags.map((fl) => (
+                                    <span key={fl} className="px-2 py-0.5 rounded bg-slate-800 border border-slate-700 text-slate-300 font-mono text-[10px]">
+                                      {fl}
+                                    </span>
+                                  ))}
+                                </div>
+                              )}
+                            </div>
+                          </td>
+                        </tr>
+                      )}
+                    </Fragment>
                   );
                 })}
               </tbody>

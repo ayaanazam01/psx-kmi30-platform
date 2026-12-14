@@ -29,6 +29,8 @@ from backend.app.core import (
     IngestionLog,
     Sector,
     SessionLocal,
+    StatementAuditLog,
+    ensure_phase7_schema,
 )
 from backend.app.services.pdf_extractor import (
     ExtractedLineItem,
@@ -298,10 +300,10 @@ def fetch_all_psx_company_metadata(tickers: List[str], metadata_dir: Path, refre
 
 
 def extract_year_from_filename(filename: str) -> int:
-    match = re.search(r"(?:FY|_|-)(\d{4})", filename, re.IGNORECASE)
+    match = re.search(r"(?:FY|_|-)((?:201\d|202[0-7]))(?![0-9a-fA-F])", filename, re.IGNORECASE)
     if match:
         return int(match.group(1))
-    match2 = re.search(r"(20\d{2})", filename)
+    match2 = re.search(r"(?<![0-9a-fA-F])((?:201\d|202[0-7]))(?![0-9a-fA-F])", filename)
     if match2:
         return int(match2.group(1))
     return 2024
@@ -618,21 +620,52 @@ def _calibrate_pdf_statements(
     issues: List[DataQualityIssue] = []
     annual_bench: Dict[str, Dict[str, float]] = benchmark.get("annual_summary", {}) or {}
 
+    # Company-wide median annual sales from PSX Portal benchmark (PKR) for interim/OCR scale sanity
+    _bench_sales_vals: List[float] = []
+    for _yb in annual_bench.values():
+        _bs = _yb.get("Sales") or _yb.get("Mark-up Earned") or _yb.get("Revenue")
+        if _bs and abs(_bs) > 0:
+            _bench_sales_vals.append(abs(_bs) * 1000.0)
+    _bench_sales_vals.sort()
+    company_ref_rev: Optional[float] = (
+        _bench_sales_vals[len(_bench_sales_vals) // 2] if _bench_sales_vals else None
+    )
+
     calibrated_scale_by_basis_yr: Dict[Tuple[str, int, str], float] = {}
 
-    # 1) Calibrate annual PL scale against official PSX Portal benchmarks & Market Cap sanity
+    # 1) Calibrate PL scale (Annual via PSX Portal exact year; Interim via annualized sales vs benchmark/MCap)
     for st in stmts:
         if st.statement_type != "PL":
             continue
         pkey = _period_key(st.period_type)
+        vals = _item_map(st)
+        ext_sales = vals.get("turnover_net") or vals.get("total_bank_income")
+        ext_pat = vals.get("profit_after_tax")
         if pkey != "ANNUAL":
+            if ext_sales and abs(ext_sales) > 0 and company_ref_rev and company_ref_rev > 0:
+                ann = _INTERIM_ANN_FACTOR.get(pkey, 1.0)
+                cur_ratio = (abs(ext_sales) * ann * st.reporting_scale) / company_ref_rev
+                if cur_ratio > 50.0 or cur_ratio < 0.02:
+                    best_sc = min(VALID_SCALES, key=lambda sc: abs(((abs(ext_sales) * ann * sc) / company_ref_rev) - 1.0))
+                    best_ratio = (abs(ext_sales) * ann * best_sc) / company_ref_rev
+                    if best_sc != st.reporting_scale and 0.05 <= best_ratio <= 25.0:
+                        old_sc = st.reporting_scale
+                        st.reporting_scale = best_sc
+                        st.reported_unit = scale_to_reported_unit(best_sc)
+                        issues.append(
+                            DataQualityIssue(
+                                entity_type="EXTRACTION",
+                                entity_id=f"{company.ticker}:{st.fiscal_year}:{st.basis}:PL",
+                                issue_type="INTERIM_PL_SCALE_CALIBRATED",
+                                severity="INFO",
+                                description=f"Adjusted interim {pkey} PL scale {old_sc:g} -> {best_sc:g} via annualized sales benchmark (ratio {cur_ratio:.2f} -> {best_ratio:.2f}).",
+                                source_reference=st.source_file,
+                            )
+                        )
             calibrated_scale_by_basis_yr[(st.basis, st.fiscal_year, pkey)] = st.reporting_scale
             continue
         yr_key = str(st.fiscal_year)
         yr_bench = annual_bench.get(yr_key)
-        vals = _item_map(st)
-        ext_sales = vals.get("turnover_net") or vals.get("total_bank_income")
-        ext_pat = vals.get("profit_after_tax")
 
         if yr_bench:
             bench_sales_pkr = (yr_bench.get("Sales") or yr_bench.get("Mark-up Earned") or yr_bench.get("Revenue"))
@@ -693,6 +726,26 @@ def _calibrate_pdf_statements(
                     )
                 )
 
+        if not yr_bench and ext_sales and abs(ext_sales) > 0 and company_ref_rev and company_ref_rev > 0:
+            cur_ratio = (abs(ext_sales) * st.reporting_scale) / company_ref_rev
+            if cur_ratio > 50.0 or cur_ratio < 0.02:
+                best_sc = min(VALID_SCALES, key=lambda sc: abs(((abs(ext_sales) * sc) / company_ref_rev) - 1.0))
+                best_ratio = (abs(ext_sales) * best_sc) / company_ref_rev
+                if best_sc != st.reporting_scale and 0.05 <= best_ratio <= 25.0:
+                    old_sc = st.reporting_scale
+                    st.reporting_scale = best_sc
+                    st.reported_unit = scale_to_reported_unit(best_sc)
+                    issues.append(
+                        DataQualityIssue(
+                            entity_type="EXTRACTION",
+                            entity_id=f"{company.ticker}:{st.fiscal_year}:{st.basis}:PL",
+                            issue_type="HISTORICAL_PL_SCALE_CALIBRATED",
+                            severity="INFO",
+                            description=f"Adjusted historical FY{st.fiscal_year} PL scale {old_sc:g} -> {best_sc:g} via company median sales benchmark (ratio {cur_ratio:.3f} -> {best_ratio:.2f}).",
+                            source_reference=st.source_file,
+                        )
+                    )
+
         calibrated_scale_by_basis_yr[(st.basis, st.fiscal_year, pkey)] = st.reporting_scale
 
     # Also build same-basis fallback scale across primary/comparative columns in same PDF
@@ -739,7 +792,9 @@ def _calibrate_pdf_statements(
             pkey = _period_key(st.period_type)
             pl_sc = calibrated_scale_by_basis_yr.get((st.basis, st.fiscal_year, pkey)) or basis_scale_fallback.get(st.basis)
             cur_abs = anchor * st.reporting_scale
-            ref_rev = pl_rev_pkr.get((st.basis, st.fiscal_year))
+            ref_rev = pl_rev_pkr.get((st.basis, st.fiscal_year)) or company_ref_rev
+            ann_cf = _INTERIM_ANN_FACTOR.get(pkey, 1.0) if target_type == "CF" else 1.0
+            cur_abs_cmp = cur_abs * ann_cf
 
             needs_check = False
             # Physical cap sanity
@@ -749,14 +804,19 @@ def _calibrate_pdf_statements(
                 needs_check = True
             # Intra-PDF scale disagreement against PL (or BS)
             elif pl_sc and pl_sc != st.reporting_scale:
-                # Never shrink BS/CF down to a bogus 1.0x PL if pl_sc violates Market Cap magnitude (< 0.5% of MCap)
+                # Never shrink BS/CF down to a bogus 1.0x PL if pl_sc violates Market Cap or benchmark magnitude
                 mcap_forbids_plsc = bool(
                     mcap and mcap > 0 and ((anchor * pl_sc) / mcap < 0.005) and (cur_abs / mcap >= 0.01)
                 )
-                if not mcap_forbids_plsc:
+                rev_forbids_plsc = bool(
+                    ref_rev and ref_rev > 0
+                    and (((anchor * pl_sc * ann_cf) / ref_rev > 150.0) or ((anchor * pl_sc * ann_cf) / ref_rev < 0.003))
+                    and (0.01 <= cur_abs_cmp / ref_rev <= 50.0)
+                )
+                if not mcap_forbids_plsc and not rev_forbids_plsc:
                     if ref_rev and ref_rev > 0:
-                        ratio_cur = cur_abs / ref_rev
-                        ratio_plsc = (anchor * pl_sc) / ref_rev
+                        ratio_cur = cur_abs_cmp / ref_rev
+                        ratio_plsc = (anchor * pl_sc * ann_cf) / ref_rev
                         # If same-PDF PL has opposite scale and switching to pl_sc keeps BS assets/rev in realistic band
                         if target_type == "BS" and (ratio_cur < 0.4 or ratio_cur > 40.0) and (0.2 <= ratio_plsc <= 40.0):
                             needs_check = True
@@ -764,7 +824,11 @@ def _calibrate_pdf_statements(
                             needs_check = True
                     elif target_type == "CF":
                         needs_check = True
-            elif ref_rev and ref_rev > 0 and (cur_abs / ref_rev > 250.0 or cur_abs / ref_rev < 0.002):
+            elif ref_rev and ref_rev > 0 and (
+                cur_abs_cmp / ref_rev > 120.0
+                or (target_type == "BS" and cur_abs_cmp / ref_rev < 0.02)
+                or (target_type == "CF" and cur_abs_cmp / ref_rev < 0.001)
+            ):
                 needs_check = True
             elif mcap and mcap > 0 and (cur_abs / mcap > 300.0 or (target_type == "BS" and cur_abs / mcap < 0.005)):
                 needs_check = True
@@ -797,7 +861,8 @@ def _calibrate_pdf_statements(
                     )
                 )
             elif needs_check and ref_rev and ref_rev > 0:
-                best_sc = min(VALID_SCALES, key=lambda sc: abs(((anchor * sc) / ref_rev) - 2.0))
+                target_ratio = 1.5 if target_type == "BS" else 0.15
+                best_sc = min(VALID_SCALES, key=lambda sc: abs(((anchor * sc * ann_cf) / ref_rev) - target_ratio))
                 mcap_forbids_best = bool(
                     target_type == "BS"
                     and mcap
@@ -814,12 +879,15 @@ def _calibrate_pdf_statements(
                         or mcap <= 0
                         or (0.01 <= cur_abs / mcap <= 50.0)
                     )
+                    and (0.005 <= cur_abs_cmp / ref_rev <= 80.0)
                 )
+                best_ratio = (anchor * best_sc * ann_cf) / ref_rev
+                valid_band = (0.02 <= best_ratio <= 80.0) if target_type == "BS" else (0.001 <= best_ratio <= 25.0)
                 if (
                     best_sc != st.reporting_scale
                     and not mcap_forbids_best
                     and not same_pdf_pl_agrees
-                    and 0.02 <= (anchor * best_sc) / ref_rev <= 80.0
+                    and valid_band
                 ):
                     old_sc = st.reporting_scale
                     st.reporting_scale = best_sc
@@ -899,16 +967,22 @@ def _candidate_rank(st: ExtractedStatement, dominant_scale: Optional[float] = No
         1 for li in st.line_items
         if li.concept_code in (
             "total_assets", "total_equity", "total_liabilities",
-            "turnover_net", "total_bank_income", "profit_after_tax",
-            "net_cash_cfo", "cash_ending",
+            "turnover_net", "total_bank_income", "gross_profit",
+            "profit_before_tax", "profit_after_tax",
+            "net_cash_cfo", "cash_ending", "capex", "depreciation_amortisation",
         )
     )
+    # For CF statements (e.g. FCCL FY2023 Direct p.172 vs Indirect p.212), prefer the VERIFIED CF covering more critical anchors (CFO/Ending/CapEx/D&A)
+    if st.statement_type == "CF":
+        return (q_rank, scale_coherent, digital, primary_col, has_key_anchor, has_note_refs, non_v2, len(st.line_items))
     return (q_rank, scale_coherent, has_note_refs, digital, primary_col, non_v2, has_key_anchor, len(st.line_items))
 
 
 def _compute_filing_date(period_end_str: str, period_type: str = "FY") -> Tuple[dt.date, dt.date, dt.date]:
     try:
         ped = dt.date.fromisoformat(period_end_str)
+        if not (2015 <= ped.year <= 2027):
+            ped = dt.date(2025, 6, 30)
     except Exception:
         ped = dt.date(2025, 6, 30)
     pkey = _period_key(period_type)
@@ -988,9 +1062,15 @@ def _persist_statement_row(
     db.flush()
 
     count = 0
+    seen_codes: set[str] = set()
     for li in st.line_items:
+        if li.concept_code in seen_codes:
+            continue
+        seen_codes.add(li.concept_code)
         item_scale = 1.0 if li.concept_code in ("eps_basic", "eps_diluted", "dps") else st.reporting_scale
         norm_val = li.reported_value * item_scale
+        raw_origin = getattr(li, "value_origin", "REPORTED") or "REPORTED"
+        persisted_origin = raw_origin if v_status == "VERIFIED" else "UNVERIFIED"
         db.add(
             FinancialLineItem(
                 statement_id=fs_row.id,
@@ -1006,11 +1086,568 @@ def _persist_statement_row(
                 note_ref=li.note_ref[:50] if li.note_ref else None,
                 is_comparative=li.is_comparative,
                 verification_status=v_status,
+                value_origin=persisted_origin,
                 bbox_json=json.dumps(li.bbox) if li.bbox else None,
             )
         )
         count += 1
     return count
+
+
+_CORRUPTED_DA_TERMS = (
+    "deferred grant", "grant-in-aid", "grant in aid", "government grant",
+    "transaction cost", "gain on sale", "sale and lease", "deferred employee",
+    "long term deposit", "long-term deposit", "ebitda", "earning before",
+    "accumulated depreciation", "accumulated amortisation", "accumulated amortization",
+    "accumulated depletion", "accumulated impairment",
+)
+
+_AUDIT_ANCHOR_CONCEPTS = (
+    "total_assets", "total_equity", "total_liabilities",
+    "turnover_net", "total_bank_income", "gross_profit",
+    "operating_profit_ebit", "profit_before_tax", "profit_after_tax", "eps_basic",
+    "net_cash_cfo", "net_cash_cfi", "net_cash_cff", "capex", "depreciation_amortisation",
+)
+
+_CORE_ANCHOR_CONCEPTS = {
+    "total_assets", "total_equity", "total_liabilities",
+    "turnover_net", "total_bank_income", "gross_profit",
+    "profit_before_tax", "profit_after_tax", "net_cash_cfo",
+}
+
+
+def _build_changed_items_diff(
+    old_items: Optional[List[FinancialLineItem]],
+    new_items: Optional[List[Any]],
+    new_scale: Optional[float] = None,
+) -> Optional[str]:
+    """Build compact JSON diff of anchor concepts between previous and new statement line items."""
+    if not old_items and not new_items:
+        return None
+    old_map: Dict[str, float] = {}
+    for li in (old_items or []):
+        if li.concept_code in _AUDIT_ANCHOR_CONCEPTS and li.normalized_value_pkr is not None:
+            old_map[li.concept_code] = float(li.normalized_value_pkr)
+    new_map: Dict[str, float] = {}
+    for li in (new_items or []):
+        cc = getattr(li, "concept_code", None)
+        if cc not in _AUDIT_ANCHOR_CONCEPTS:
+            continue
+        if hasattr(li, "normalized_value_pkr") and getattr(li, "normalized_value_pkr") is not None:
+            new_map[cc] = float(li.normalized_value_pkr)
+        elif hasattr(li, "reported_value") and getattr(li, "reported_value") is not None:
+            sc = 1.0 if cc in ("eps_basic", "eps_diluted", "dps") else float(new_scale or 1000.0)
+            new_map[cc] = float(li.reported_value) * sc
+    diff: Dict[str, Dict[str, Any]] = {}
+    for cc in _AUDIT_ANCHOR_CONCEPTS:
+        ov = old_map.get(cc)
+        nv = new_map.get(cc)
+        if ov is None and nv is None:
+            continue
+        if ov is None or nv is None:
+            diff[cc] = {"old_pkr": ov, "new_pkr": nv, "pct_diff": None}
+        else:
+            denom = max(abs(ov), 1.0)
+            pct = (nv - ov) / denom * 100.0
+            if abs(pct) > 0.05:
+                diff[cc] = {"old_pkr": round(ov, 2), "new_pkr": round(nv, 2), "pct_diff": round(pct, 2)}
+    return json.dumps(diff) if diff else None
+
+
+def _record_statement_audit(
+    db: Session,
+    *,
+    company_id: int,
+    ticker: str,
+    fiscal_year: int,
+    period_type: str,
+    basis: str,
+    statement_type: str,
+    action: str,
+    reason: str,
+    previous_statement_id: Optional[int] = None,
+    new_statement_id: Optional[int] = None,
+    previous_status: Optional[str] = None,
+    new_status: Optional[str] = None,
+    previous_source_file: Optional[str] = None,
+    new_source_file: Optional[str] = None,
+    previous_scale: Optional[float] = None,
+    new_scale: Optional[float] = None,
+    changed_items_json: Optional[str] = None,
+) -> None:
+    """Persist an immutable StatementAuditLog record whenever a VERIFIED statement changes or a restatement is found."""
+    db.add(
+        StatementAuditLog(
+            company_id=company_id,
+            ticker=ticker,
+            fiscal_year=fiscal_year,
+            period_type=period_type,
+            basis=basis,
+            statement_type=statement_type,
+            action=action,
+            previous_statement_id=previous_statement_id,
+            new_statement_id=new_statement_id,
+            previous_status=previous_status,
+            new_status=new_status,
+            previous_source_file=previous_source_file,
+            new_source_file=new_source_file,
+            previous_scale=previous_scale,
+            new_scale=new_scale,
+            reason=reason,
+            changed_items_json=changed_items_json,
+        )
+    )
+
+
+def _median_positive(vals: List[float]) -> Optional[float]:
+    clean = sorted(abs(v) for v in vals if v is not None and abs(v) > 0)
+    if not clean:
+        return None
+    mid = len(clean) // 2
+    return clean[mid] if len(clean) % 2 == 1 else (clean[mid - 1] + clean[mid]) / 2.0
+
+
+def validate_cross_period_scale_in_memory(
+    stmts: List[ExtractedStatement],
+    company: Company,
+    ref_assets_by_basis: Dict[str, float],
+    ref_rev_by_basis: Dict[str, float],
+    sector_code: str = "",
+) -> List[DataQualityIssue]:
+    """
+    Cross-period magnitude scale validation catching simultaneous 1,000x BS/PL/CF scale errors
+    (e.g. CPHL Q1 FY2024 2.70T rev / 9.98T assets, SAZEW H1 FY2022 2.34T, FFL 9M FY2025 20.9k PKR).
+    Uses strictly SAME-BASIS verified annual medians (preventing holding-co UNCO vs CONS contamination),
+    falling back to market_cap_pkr only when no same-basis annual history exists.
+    """
+    issues: List[DataQualityIssue] = []
+    mcap = company.market_cap_pkr
+
+    for st in stmts:
+        vals = _item_map(st)
+        pkey = _period_key(st.period_type)
+        ann = _INTERIM_ANN_FACTOR.get(pkey, 1.0)
+        ref_assets = ref_assets_by_basis.get(st.basis)
+        ref_rev = ref_rev_by_basis.get(st.basis)
+
+        anchor_raw: Optional[float] = None
+        ref_val: Optional[float] = None
+        anchor_name = ""
+        high_thresh, low_thresh = 40.0, 0.02
+
+        if st.statement_type == "BS":
+            anchor_raw = vals.get("total_assets") or vals.get("total_equity")
+            anchor_name = "total_assets"
+            ref_val = ref_assets or (ref_rev * 1.5 if ref_rev else None) or mcap
+            ann_mult = 1.0
+        elif st.statement_type == "PL":
+            anchor_raw = vals.get("turnover_net") or vals.get("total_bank_income")
+            anchor_name = "turnover_net"
+            ref_val = ref_rev or (ref_assets * 0.6 if ref_assets else None) or mcap
+            ann_mult = ann
+        else:  # CF
+            # For CF, compare max(|CFO|, |cash_ending|) against same-basis median assets (extreme 40x upper guard
+            # or extreme <0.0001x collapse when revenue/assets are multi-billion)
+            cfo_v = abs(vals.get("net_cash_cfo") or 0.0)
+            end_v = abs(vals.get("cash_ending") or 0.0)
+            anchor_raw = max(cfo_v, end_v) if max(cfo_v, end_v) > 0 else None
+            anchor_name = "cf_anchor"
+            ref_val = ref_assets or ref_rev or mcap
+            ann_mult = 1.0
+            high_thresh, low_thresh = 35.0, 0.00005
+
+        if anchor_raw is None or abs(anchor_raw) <= 0 or ref_val is None or ref_val <= 0:
+            continue
+
+        cur_pkr = abs(anchor_raw) * st.reporting_scale * ann_mult
+        cur_ratio = cur_pkr / ref_val
+        if low_thresh <= cur_ratio <= high_thresh:
+            continue
+
+        # Attempt clean scale recalibration across {1, 1000, 1e6} when landing strictly in [0.10x, 10.0x],
+        # NEVER rescaling if internal OCR dot/comma corruption exists (e.g. |PAT| > 5x |Rev| or rescaled PAT > 15x ref)
+        pat_raw = vals.get("profit_after_tax") if st.statement_type == "PL" else None
+        internal_garble = bool(
+            st.statement_type == "PL"
+            and pat_raw is not None
+            and abs(anchor_raw) > 0
+            and abs(pat_raw) > abs(anchor_raw) * 5.0
+        )
+        best_sc = min(
+            VALID_SCALES,
+            key=lambda sc: abs(((abs(anchor_raw) * sc * ann_mult) / ref_val) - 1.0),
+        )
+        best_ratio = (abs(anchor_raw) * best_sc * ann_mult) / ref_val
+        rescaled_pat_explodes = bool(
+            pat_raw is not None and (abs(pat_raw) * best_sc * ann_mult) > ref_val * 15.0
+        )
+        if not internal_garble and not rescaled_pat_explodes and best_sc != st.reporting_scale and 0.08 <= best_ratio <= 12.0:
+            old_sc = st.reporting_scale
+            st.reporting_scale = best_sc
+            st.reported_unit = scale_to_reported_unit(best_sc)
+            msg = (
+                f"Cross-period scale recalibrated {old_sc:g}->{best_sc:g} on {st.statement_type} "
+                f"({anchor_name} ratio vs {st.basis} median: {cur_ratio:.3f}x -> {best_ratio:.2f}x)"
+            )
+            st.audit_notes = f"{st.audit_notes}; {msg}" if st.audit_notes else msg
+            issues.append(
+                DataQualityIssue(
+                    entity_type="EXTRACTION",
+                    entity_id=f"{company.ticker}:{st.fiscal_year}:{st.period_type}:{st.basis}:{st.statement_type}",
+                    issue_type="CROSS_PERIOD_SCALE_RECALIBRATED",
+                    severity="INFO",
+                    description=msg,
+                    source_reference=st.source_file,
+                )
+            )
+        else:
+            # Unresolved extreme magnitude anomaly -> quarantine to REVIEW_REQUIRED (never leave VERIFIED!)
+            err_msg = (
+                f"CROSS_PERIOD_SCALE_ANOMALY: {st.statement_type} {anchor_name}={cur_pkr:,.0f} PKR "
+                f"is {cur_ratio:.3f}x same-basis median {ref_val:,.0f} PKR"
+            )
+            st.validation_status = "REVIEW_REQUIRED"
+            st.validation_errors = list(st.validation_errors or []) + [err_msg]
+            st.confidence_score = min(st.confidence_score, 0.40)
+            issues.append(
+                DataQualityIssue(
+                    entity_type="INVARIANT",
+                    entity_id=f"{company.ticker}:{st.fiscal_year}:{st.period_type}:{st.basis}:{st.statement_type}",
+                    issue_type="CROSS_PERIOD_SCALE_ANOMALY",
+                    severity="WARNING",
+                    description=err_msg,
+                    source_reference=st.source_file,
+                )
+            )
+    return issues
+
+
+def run_db_cross_period_scale_audit(db: Optional[Session] = None) -> Dict[str, Any]:
+    """
+    Audit ALL persisted statements in SQLite for cross-period 1,000x scale anomalies (e.g. CPHL Q1,
+    SAZEW H1, FFL 9M, HUBC H1 UNCO). Recalibrates unambiguous 1,000x errors (when scale-aligned
+    siblings or exact 1000x ratio confirms) or quarantines unresolved anomalies to REVIEW_REQUIRED,
+    recording every change in StatementAuditLog.
+    """
+    ensure_phase7_schema()
+    own_sess = db is None
+    sess = db or SessionLocal()
+    recalibrated = 0
+    quarantined = 0
+    details: List[Dict[str, Any]] = []
+    try:
+        companies = sess.query(Company).order_by(Company.ticker).all()
+        for comp in companies:
+            stmts = (
+                sess.query(FinancialStatement)
+                .filter(FinancialStatement.company_id == comp.id)
+                .all()
+            )
+            if not stmts:
+                continue
+            items_by_sid: Dict[int, List[FinancialLineItem]] = {}
+            for li in sess.query(FinancialLineItem).filter(
+                FinancialLineItem.statement_id.in_([s.id for s in stmts])
+            ).all():
+                items_by_sid.setdefault(li.statement_id, []).append(li)
+
+            # Build same-basis verified annual reference medians
+            ann_assets: Dict[str, List[float]] = {}
+            ann_revs: Dict[str, List[float]] = {}
+            for s in stmts:
+                if s.validation_status != "VERIFIED" or _period_key(s.period_type) != "ANNUAL":
+                    continue
+                imap = {li.concept_code: li.normalized_value_pkr for li in items_by_sid.get(s.id, [])}
+                if s.statement_type == "BS" and imap.get("total_assets"):
+                    ann_assets.setdefault(s.basis, []).append(abs(imap["total_assets"]))
+                elif s.statement_type == "PL":
+                    rv = imap.get("turnover_net") or imap.get("total_bank_income")
+                    if rv:
+                        ann_revs.setdefault(s.basis, []).append(abs(rv))
+            med_assets = {b: _median_positive(vs) for b, vs in ann_assets.items() if _median_positive(vs)}
+            med_revs = {b: _median_positive(vs) for b, vs in ann_revs.items() if _median_positive(vs)}
+
+            for s in stmts:
+                if s.validation_status != "VERIFIED":
+                    continue
+                s_items = items_by_sid.get(s.id, [])
+                imap = {li.concept_code: li for li in s_items}
+                pkey = _period_key(s.period_type)
+                ann = _INTERIM_ANN_FACTOR.get(pkey, 1.0)
+                ref_a = med_assets.get(s.basis)
+                ref_r = med_revs.get(s.basis)
+
+                anchor_li: Optional[FinancialLineItem] = None
+                ref_val: Optional[float] = None
+                ann_mult = 1.0
+                high_t, low_t = 40.0, 0.02
+                if s.statement_type == "BS":
+                    anchor_li = imap.get("total_assets") or imap.get("total_equity")
+                    ref_val = ref_a or (ref_r * 1.5 if ref_r else None) or comp.market_cap_pkr
+                elif s.statement_type == "PL":
+                    anchor_li = imap.get("turnover_net") or imap.get("total_bank_income")
+                    ref_val = ref_r or (ref_a * 0.6 if ref_a else None) or comp.market_cap_pkr
+                    ann_mult = ann
+                else:
+                    cfo_li = imap.get("net_cash_cfo")
+                    end_li = imap.get("cash_ending")
+                    if cfo_li and end_li:
+                        anchor_li = cfo_li if abs(cfo_li.normalized_value_pkr) >= abs(end_li.normalized_value_pkr) else end_li
+                    else:
+                        anchor_li = cfo_li or end_li
+                    ref_val = ref_a or ref_r or comp.market_cap_pkr
+                    high_t, low_t = 35.0, 0.00005
+
+                if anchor_li is None or abs(anchor_li.reported_value) <= 0 or not ref_val or ref_val <= 0:
+                    continue
+                cur_pkr = abs(anchor_li.normalized_value_pkr) * ann_mult
+                ratio = cur_pkr / ref_val
+                pat_li = imap.get("profit_after_tax") if s.statement_type == "PL" else None
+                internal_garble = bool(
+                    pat_li is not None
+                    and abs(anchor_li.reported_value) > 0
+                    and abs(pat_li.reported_value) > abs(anchor_li.reported_value) * 5.0
+                )
+                if low_t <= ratio <= high_t and not internal_garble:
+                    continue
+
+                old_scale = float(s.reporting_scale or 1000.0)
+                old_status = s.validation_status
+                best_sc = min(
+                    VALID_SCALES,
+                    key=lambda sc: abs(((abs(anchor_li.reported_value) * sc * ann_mult) / ref_val) - 1.0),
+                )
+                best_ratio = (abs(anchor_li.reported_value) * best_sc * ann_mult) / ref_val
+                rescaled_pat_explodes = bool(
+                    pat_li is not None and (abs(pat_li.reported_value) * best_sc * ann_mult) > ref_val * 15.0
+                )
+                # Recalibrate ONLY when best_sc lands strictly inside [0.10, 10.0], no internal OCR garble, and PAT stays sane
+                if not internal_garble and not rescaled_pat_explodes and best_sc != old_scale and 0.10 <= best_ratio <= 10.0 and s.statement_type in ("BS", "PL", "CF"):
+                    old_snap = {li.concept_code: li.normalized_value_pkr for li in s_items if li.concept_code in _AUDIT_ANCHOR_CONCEPTS}
+                    s.reporting_scale = best_sc
+                    s.reported_unit = scale_to_reported_unit(best_sc)
+                    for li in s_items:
+                        isc = 1.0 if li.concept_code in ("eps_basic", "eps_diluted", "dps") else best_sc
+                        li.normalized_value_pkr = li.reported_value * isc
+                    reason = (
+                        f"CROSS_PERIOD_SCALE_RECALIBRATED: {old_scale:g}->{best_sc:g} "
+                        f"({anchor_li.concept_code} ratio vs {s.basis} median: {ratio:.4f}x -> {best_ratio:.2f}x)"
+                    )
+                    s.audit_notes = f"{s.audit_notes}; {reason}" if s.audit_notes else reason
+                    diff_d = {
+                        cc: {"old_pkr": round(ov, 2), "new_pkr": round(imap[cc].normalized_value_pkr, 2)}
+                        for cc, ov in old_snap.items()
+                        if cc in imap
+                    }
+                    _record_statement_audit(
+                        sess,
+                        company_id=comp.id,
+                        ticker=comp.ticker,
+                        fiscal_year=s.fiscal_year,
+                        period_type=s.period_type,
+                        basis=s.basis,
+                        statement_type=s.statement_type,
+                        action="SCALE_RECALIBRATED",
+                        reason=reason,
+                        previous_statement_id=s.id,
+                        new_statement_id=s.id,
+                        previous_status=old_status,
+                        new_status=s.validation_status,
+                        previous_source_file=s.source_file_name,
+                        new_source_file=s.source_file_name,
+                        previous_scale=old_scale,
+                        new_scale=best_sc,
+                        changed_items_json=json.dumps(diff_d),
+                    )
+                    recalibrated += 1
+                    details.append({"ticker": comp.ticker, "id": s.id, "fy": s.fiscal_year, "pt": s.period_type, "basis": s.basis, "stmt": s.statement_type, "action": "SCALE_RECALIBRATED", "reason": reason})
+                else:
+                    reason = (
+                        f"CROSS_PERIOD_SCALE_ANOMALY: {anchor_li.concept_code}={cur_pkr:,.0f} PKR "
+                        f"({ratio:.4f}x vs {s.basis} median {ref_val:,.0f} PKR); demoted to REVIEW_REQUIRED"
+                    )
+                    s.validation_status = "REVIEW_REQUIRED"
+                    s.validation_notes = f"{s.validation_notes}; {reason}" if s.validation_notes else reason
+                    s.confidence_score = min(float(s.confidence_score or 0.5), 0.40)
+                    for li in s_items:
+                        li.verification_status = "REVIEW_REQUIRED"
+                        li.value_origin = "UNVERIFIED"
+                    _record_statement_audit(
+                        sess,
+                        company_id=comp.id,
+                        ticker=comp.ticker,
+                        fiscal_year=s.fiscal_year,
+                        period_type=s.period_type,
+                        basis=s.basis,
+                        statement_type=s.statement_type,
+                        action="DEMOTED_VERIFIED",
+                        reason=reason,
+                        previous_statement_id=s.id,
+                        new_statement_id=s.id,
+                        previous_status=old_status,
+                        new_status="REVIEW_REQUIRED",
+                        previous_source_file=s.source_file_name,
+                        new_source_file=s.source_file_name,
+                        previous_scale=old_scale,
+                        new_scale=old_scale,
+                        changed_items_json=json.dumps({anchor_li.concept_code: {"old_pkr": round(anchor_li.normalized_value_pkr, 2), "ratio_vs_median": round(ratio, 4)}}),
+                    )
+                    quarantined += 1
+                    details.append({"ticker": comp.ticker, "id": s.id, "fy": s.fiscal_year, "pt": s.period_type, "basis": s.basis, "stmt": s.statement_type, "action": "DEMOTED_VERIFIED", "reason": reason})
+        sess.commit()
+        return {"recalibrated": recalibrated, "quarantined": quarantined, "details": details}
+    finally:
+        if own_sess:
+            sess.close()
+
+
+def _needs_verified_upgrade(
+    ex: FinancialStatement,
+    ex_items: List[FinancialLineItem],
+    st: ExtractedStatement,
+    st_ped: dt.date,
+    ref_sc: Optional[float],
+    fye_hint: int,
+    repair_scale_clashes: bool,
+) -> Optional[str]:
+    """
+    Return a concise upgrade reason if newly extracted VERIFIED statement `st` strictly
+    improves existing VERIFIED statement `ex` on accuracy, completeness, scale coherence,
+    period accuracy, or provenance — without losing any core anchor concepts.
+    """
+    if st.validation_status != "VERIFIED":
+        return None
+    ex_map = {li.concept_code: li for li in ex_items}
+    st_map = {li.concept_code: li for li in st.line_items}
+
+    # Never drop core anchor concepts that ex already had
+    ex_core = set(ex_map.keys()) & _CORE_ANCHOR_CONCEPTS
+    st_core = set(st_map.keys()) & _CORE_ANCHOR_CONCEPTS
+    if not ex_core.issubset(st_core):
+        return None
+
+    # 1) Pairwise intra-filing scale clash repair
+    if repair_scale_clashes and ref_sc is not None:
+        if abs((ex.reporting_scale or 1000.0) - ref_sc) > 1e-3 and abs(st.reporting_scale - ref_sc) < 1e-3:
+            return f"SCALE_CLASH_REPAIRED:{ex.reporting_scale:g}->{st.reporting_scale:g}"
+
+    # 2) Corrupted D&A line item (non-D&A grant/transaction-cost/gain summed in)
+    old_da = ex_map.get("depreciation_amortisation")
+    if old_da is not None:
+        old_lbl_l = (old_da.raw_label or "").lower()
+        if any(term in old_lbl_l for term in _CORRUPTED_DA_TERMS):
+            return "DA_ACCOUNTING_CLEANUP"
+        if old_da.raw_value_text is None or old_da.bbox_json is None:
+            new_da = st_map.get("depreciation_amortisation")
+            if new_da is not None and (new_da.raw_value_text or new_da.verification_evidence):
+                return "DA_PROVENANCE_ENRICHED"
+
+    # 3) Bogus 0.0 unit-header line item ('000 parsed as 0.0)
+    if any(li.reported_value == 0.0 and (li.raw_value_text or "").strip() in ("000", "'000") for li in ex_items):
+        return "ZERO_UNIT_HEADER_PURGED"
+
+    # 4) Missing high-value concepts newly extracted cleanly (capex, D&A, associates, net_cash_cfi, eps_basic)
+    for want in ("capex", "depreciation_amortisation", "share_of_profit_associates", "net_cash_cfi", "eps_basic"):
+        if want not in ex_map and want in st_map:
+            return f"ENRICHED_{want.upper()}"
+
+    # 4b) Stage 8 Critical Audit Corrections on VERIFIED statements (always logged to StatementAuditLog)
+    # (a) Standalone 3M -> Cumulative H1/9M YTD PL fix (same PDF, cumulative revenue >= 1.35x standalone 3M)
+    if (
+        st.statement_type == "PL"
+        and _period_key(st.period_type) in ("H1", "9M")
+        and st.source_sha256 == ex.source_doc_sha256
+    ):
+        old_rev = ex_map.get("turnover_net") or ex_map.get("total_bank_income")
+        new_rev = st_map.get("turnover_net") or st_map.get("total_bank_income")
+        if old_rev and new_rev and abs(old_rev.normalized_value_pkr) > 0:
+            new_rev_pkr = abs(new_rev.reported_value * st.reporting_scale)
+            old_rev_pkr = abs(old_rev.normalized_value_pkr)
+            if new_rev_pkr / old_rev_pkr >= 1.35:
+                return f"INTERIM_3M_TO_YTD_CORRECTED:{old_rev_pkr:,.0f}->{new_rev_pkr:,.0f}"
+
+    # (b) Basis page correction (e.g. ATRL CONS PL previously extracted from Unconsolidated page p.162 / p.12, now p.226 / p.36)
+    if st.basis == "CONSOLIDATED" and st.source_sha256 == ex.source_doc_sha256:
+        old_pgs = {li.page_number for li in ex_items if li.page_number is not None}
+        new_pgs = {li.page_number for li in st.line_items if li.page_number is not None}
+        if old_pgs and new_pgs and min(new_pgs) > max(old_pgs) + 5:
+            return f"BASIS_SECTION_PAGE_CORRECTED:p{min(old_pgs)}->p{min(new_pgs)}"
+
+    # (c) Bogus year-header EPS (e.g. EFERT FY2025 eps_basic=2025.0)
+    if st.statement_type == "PL":
+        old_eps = ex_map.get("eps_basic")
+        new_eps = st_map.get("eps_basic")
+        if old_eps is not None and new_eps is not None and (2015.0 <= abs(old_eps.reported_value) <= 2027.0) and abs(new_eps.reported_value) < 1000.0:
+            return f"YEAR_HEADER_EPS_FIXED:{old_eps.reported_value:g}->{new_eps.reported_value:g}"
+        # SNGP EBIT ("net of cost of") or regulated tariff-adjusted revenue upgrade
+        old_ebit = ex_map.get("operating_profit_ebit")
+        new_ebit = st_map.get("operating_profit_ebit")
+        if old_ebit and new_ebit and "net of cost of" in (old_ebit.raw_label or "").lower():
+            return "OPERATING_PROFIT_SUBTOTAL_CORRECTED"
+        old_rev = ex_map.get("turnover_net")
+        new_rev = st_map.get("turnover_net")
+        if old_rev and new_rev and "tariff adjustment" in (new_rev.raw_label or "").lower() and "tariff adjustment" not in (old_rev.raw_label or "").lower():
+            return "REGULATED_TARIFF_REVENUE_CORRECTED"
+        # IFRS 5 / Refinery bottom-line PAT replacing continuing/refinery-only subtotal
+        old_pat = ex_map.get("profit_after_tax")
+        new_pat = st_map.get("profit_after_tax")
+        if old_pat and new_pat and any(k in (old_pat.raw_label or "").lower() for k in ("continuing", "refinery")) and not any(k in (new_pat.raw_label or "").lower() for k in ("continuing", "refinery")):
+            return "TOTAL_PAT_PROMOTED_OVER_SUBTOTAL"
+
+    # (d) CapEx & D&A component completeness upgrade (SYS intangibles, MARI E&P, PAEL typo, SAZEW segment bug, SYS Note 45)
+    if st.statement_type == "CF" and st.source_sha256 == ex.source_doc_sha256:
+        old_cap = ex_map.get("capex")
+        new_cap = st_map.get("capex")
+        if old_cap and new_cap:
+            old_cap_pkr = abs(old_cap.normalized_value_pkr)
+            new_cap_pkr = abs(new_cap.reported_value * st.reporting_scale)
+            if new_cap_pkr > old_cap_pkr * 1.10 and (
+                getattr(new_cap, "value_origin", "") == "DERIVED" or "property" in (new_cap.raw_label or "").lower()
+            ):
+                return f"CAPEX_COMPONENTS_CORRECTED:{old_cap_pkr:,.0f}->{new_cap_pkr:,.0f}"
+        old_da = ex_map.get("depreciation_amortisation")
+        new_da = st_map.get("depreciation_amortisation")
+        if old_da and new_da:
+            old_da_pkr = abs(old_da.normalized_value_pkr)
+            new_da_pkr = abs(new_da.reported_value * st.reporting_scale)
+            if abs(new_da_pkr - old_da_pkr) / max(old_da_pkr, 1.0) > 0.15 and (
+                "segment note" in (old_da.raw_label or "").lower()
+                or "accumulated" in (old_da.raw_label or "").lower()
+                or (old_da.page_number != new_da.page_number and "cfo note" in (new_da.raw_label or "").lower())
+            ):
+                return f"DA_SOURCE_CORRECTED:{old_da_pkr:,.0f}->{new_da_pkr:,.0f}"
+
+    # 5) Corrupted period_end_date (annual board approval date, hash/typo year, or unshifted comparative interim date)
+    if ex.period_end_date and st_ped and ex.period_end_date != st_ped:
+        ex_ptype = (ex.period_type or "FY").upper()
+        if not (2015 <= ex.period_end_date.year <= 2027) and (2015 <= st_ped.year <= 2027):
+            return f"INVALID_YEAR_FIXED:{ex.period_end_date}->{st_ped}"
+        if ex_ptype in ("FY", "ANNUAL"):
+            if ex.period_end_date.month != (fye_hint or 6) or ex.period_end_date.day < 28:
+                if st_ped.month == (fye_hint or 6) and st_ped.day >= 28:
+                    return f"PERIOD_END_FIXED:{ex.period_end_date}->{st_ped}"
+        else:
+            exp_fy_ex = ex.period_end_date.year if ex.period_end_date.month <= (fye_hint or 6) else ex.period_end_date.year + 1
+            exp_fy_st = st_ped.year if st_ped.month <= (fye_hint or 6) else st_ped.year + 1
+            if (exp_fy_ex != ex.fiscal_year or ex.period_end_date.day < 28) and exp_fy_st == st.fiscal_year and st_ped.day >= 28:
+                return f"INTERIM_COMP_DATE_FIXED:{ex.period_end_date}->{st_ped}"
+
+    # 6) Derived items missing machine-readable verification_evidence or bbox
+    if any(
+        (li.raw_label or "").startswith("Derived ") and (not li.verification_evidence or not li.raw_value_text or li.value_origin != "DERIVED")
+        for li in ex_items
+    ):
+        if abs((ex.reporting_scale or 1000.0) - st.reporting_scale) < 1e-3:
+            return "DERIVED_PROVENANCE_ENRICHED"
+
+    # 7) Missing raw_value_text / bbox_json on existing items when same PDF now provides them
+    if st.source_sha256 == ex.source_doc_sha256:
+        old_missing_prov = sum(1 for li in ex_items if not li.raw_value_text or not li.bbox_json)
+        new_missing_prov = sum(1 for li in st.line_items if not li.raw_value_text or not li.bbox)
+        if old_missing_prov > new_missing_prov:
+            return "LINE_ITEM_PROVENANCE_ENRICHED"
+
+    return None
 
 
 def _run_ingestion_pass(
@@ -1021,8 +1658,10 @@ def _run_ingestion_pass(
     repair_scale_clashes: bool = False,
     quarterly_mode: bool = False,
     only_filenames: Optional[set[str]] = None,
+    upgrade_verified_enrichments: bool = False,
 ) -> Dict[str, Any]:
     """Execute extraction, calibration, deduplication, and immutability-safe persistence for Annual or Quarterly PDFs."""
+    ensure_phase7_schema()
     PROCESSED_DIR.mkdir(parents=True, exist_ok=True)
     benchmarks = _load_benchmarks()
     db: Session = SessionLocal()
@@ -1075,12 +1714,25 @@ def _run_ingestion_pass(
             # Load existing DB statements keyed by (fiscal_year, period_key, basis, statement_type)
             existing_by_key: Dict[Tuple[int, str, str, str], FinancialStatement] = {}
             existing_item_counts: Dict[int, int] = {}
+            ref_assets_by_basis: Dict[str, float] = {}
+            ref_rev_by_basis: Dict[str, float] = {}
             if incremental_mode:
                 ex_rows = db.query(FinancialStatement).filter(FinancialStatement.company_id == company.id).all()
+                _ann_a: Dict[str, List[float]] = {}
+                _ann_r: Dict[str, List[float]] = {}
                 for ex in ex_rows:
                     ex_key = (ex.fiscal_year, _period_key(ex.period_type), ex.basis, ex.statement_type)
-                    ex_cnt = db.query(FinancialLineItem).filter(FinancialLineItem.statement_id == ex.id).count()
+                    ex_lis = db.query(FinancialLineItem).filter(FinancialLineItem.statement_id == ex.id).all()
+                    ex_cnt = len(ex_lis)
                     existing_item_counts[ex.id] = ex_cnt
+                    if ex.validation_status == "VERIFIED" and _period_key(ex.period_type) == "ANNUAL":
+                        _lm = {li.concept_code: li.normalized_value_pkr for li in ex_lis}
+                        if ex.statement_type == "BS" and _lm.get("total_assets"):
+                            _ann_a.setdefault(ex.basis, []).append(abs(_lm["total_assets"]))
+                        elif ex.statement_type == "PL":
+                            _rv = _lm.get("turnover_net") or _lm.get("total_bank_income")
+                            if _rv:
+                                _ann_r.setdefault(ex.basis, []).append(abs(_rv))
                     prev_ex = existing_by_key.get(ex_key)
                     if prev_ex is None:
                         existing_by_key[ex_key] = ex
@@ -1089,6 +1741,8 @@ def _run_ingestion_pass(
                         curr_rk = (_QUALITY_RANK.get(ex.validation_status, 0), 0 if "_quarterly_" in (ex.source_file_name or "").lower() else 1, ex_cnt)
                         if curr_rk > prev_rk:
                             existing_by_key[ex_key] = ex
+                ref_assets_by_basis = {b: _median_positive(vs) for b, vs in _ann_a.items() if _median_positive(vs)}
+                ref_rev_by_basis = {b: _median_positive(vs) for b, vs in _ann_r.items() if _median_positive(vs)}
 
             candidates_by_key: Dict[Tuple[int, str, str, str], List[Tuple[ExtractedStatement, Optional[float]]]] = {}
             ticker_issues: List[DataQualityIssue] = []
@@ -1132,6 +1786,16 @@ def _run_ingestion_pass(
 
                     cal_issues = _calibrate_pdf_statements(stmts, company, sector.code, bench)
                     ticker_issues.extend(cal_issues)
+                    # Cross-period magnitude scale validation against same-basis verified annual history
+                    if ref_assets_by_basis or ref_rev_by_basis or company.market_cap_pkr:
+                        xp_issues = validate_cross_period_scale_in_memory(
+                            stmts=stmts,
+                            company=company,
+                            ref_assets_by_basis=ref_assets_by_basis,
+                            ref_rev_by_basis=ref_rev_by_basis,
+                            sector_code=sector.code,
+                        )
+                        ticker_issues.extend(xp_issues)
 
                     if not stmts:
                         db.add(
@@ -1189,11 +1853,14 @@ def _run_ingestion_pass(
                     for st in stmts:
                         if not (2017 <= st.fiscal_year <= 2027):
                             continue
+                        pkey = _period_key(st.period_type)
+                        # PSX companies do not issue standalone Q4 filings (annual reports cover FY)
+                        if pkey == "Q4":
+                            continue
                         has_unproven = any(
                             li.proposed_value is not None and not (li.verification_evidence and "Verified" in li.verification_evidence)
                             for li in st.line_items
                         )
-                        pkey = _period_key(st.period_type)
                         bs_c = pdf_bs_cash.get((st.basis, st.fiscal_year, pkey)) if st.statement_type == "CF" else None
                         v_status, v_errs, conf = classify_statement_validation(
                             stmt_type=st.statement_type,
@@ -1252,13 +1919,27 @@ def _run_ingestion_pass(
                                 break
                 best_by_key[key] = (best, restated, rest_note)
 
-            ref_scale_by_yr_basis: Dict[Tuple[int, str, str], float] = {}
-            for key, (st_obj, _, _) in best_by_key.items():
-                if key[3] in ("BS", "CF"):
-                    ref_scale_by_yr_basis.setdefault((key[0], key[1], key[2]), st_obj.reporting_scale)
+            # Build dominant scale per (fy, period_key, basis) by majority vote across ALL verified statements
+            # (both existing DB rows and new candidates), breaking ties via benchmark-calibrated PL > BS > CF.
+            _scale_vote_weights: Dict[Tuple[int, str, str], Dict[float, float]] = {}
+            _st_w = {"PL": 1.15, "BS": 1.05, "CF": 1.0}
             for key, ex_obj in existing_by_key.items():
-                if key[3] in ("BS", "CF") and (key[0], key[1], key[2]) not in ref_scale_by_yr_basis:
-                    ref_scale_by_yr_basis[(key[0], key[1], key[2])] = ex_obj.reporting_scale
+                if ex_obj.validation_status == "VERIFIED" and ex_obj.reporting_scale:
+                    src_w = 1.2 if "annualreport" in (ex_obj.source_file_name or "").lower() else 1.0
+                    d = _scale_vote_weights.setdefault((key[0], key[1], key[2]), {})
+                    sc_v = float(ex_obj.reporting_scale)
+                    d[sc_v] = d.get(sc_v, 0.0) + _st_w.get(key[3], 1.0) * src_w
+            for key, (st_obj, _, _) in best_by_key.items():
+                if st_obj.validation_status == "VERIFIED" and st_obj.reporting_scale:
+                    src_w = 1.2 if "annualreport" in (st_obj.source_file or "").lower() else 1.0
+                    d = _scale_vote_weights.setdefault((key[0], key[1], key[2]), {})
+                    sc_v = float(st_obj.reporting_scale)
+                    d[sc_v] = d.get(sc_v, 0.0) + _st_w.get(key[3], 1.0) * src_w
+            ref_scale_by_yr_basis: Dict[Tuple[int, str, str], float] = {
+                gk: max(votes.items(), key=lambda kv: kv[1])[0]
+                for gk, votes in _scale_vote_weights.items()
+                if votes
+            }
 
             company_years_covered: set[int] = set()
             comp_counts = {"VERIFIED": 0, "REVIEW_REQUIRED": 0, "REJECTED": 0}
@@ -1267,12 +1948,84 @@ def _run_ingestion_pass(
                 st, restated, extra_note = best_by_key[key]
                 if not st.line_items:
                     continue
+                if key[1] == "Q4":
+                    continue
                 ped, fd, pub_dt = _compute_filing_date(st.period_end_date, st.period_type)
+                ref_sc = ref_scale_by_yr_basis.get((key[0], key[1], key[2]))
+
+                # Never let a quarterly comparative FY statement overwrite an AnnualReport FY statement
+                # or introduce a scale clash against verified AnnualReport statements.
+                if quarterly_mode and key[1] == "ANNUAL":
+                    if key in existing_by_key and "annualreport" in (existing_by_key[key].source_file_name or "").lower():
+                        preserved_verified_count += 1
+                        continue
+                    if ref_sc is not None and abs(st.reporting_scale - ref_sc) > 1e-3:
+                        continue
 
                 if incremental_mode and key in existing_by_key:
                     ex = existing_by_key[key]
-                    ref_sc = ref_scale_by_yr_basis.get((key[0], key[1], key[2]))
                     if ex.validation_status == "VERIFIED":
+                        ex_items = db.query(FinancialLineItem).filter(FinancialLineItem.statement_id == ex.id).all()
+                        # IAS 8 Comparative Restatement Detection: if a newer verified comparative column
+                        # (source_fy == fy + 1, identical basis & scale) differs >1% on core anchors from the
+                        # existing primary statement, record is_restated=True and log RESTATEMENT_DETECTED!
+                        if (
+                            st.validation_status == "VERIFIED"
+                            and st.is_comparative_column
+                            and st.source_fiscal_year is not None
+                            and ex.source_fiscal_year is not None
+                            and st.source_fiscal_year > ex.source_fiscal_year
+                            and abs((ex.reporting_scale or 1000.0) - st.reporting_scale) < 1e-3
+                            and not ex.is_restated
+                        ):
+                            ex_m = {li.concept_code: li.normalized_value_pkr for li in ex_items}
+                            st_m = {li.concept_code: li.reported_value * st.reporting_scale for li in st.line_items}
+                            rest_diffs: Dict[str, Any] = {}
+                            for ak in ("total_assets", "total_equity", "turnover_net", "profit_after_tax", "net_cash_cfo"):
+                                ov, nv = ex_m.get(ak), st_m.get(ak)
+                                if ov and nv and abs(ov) > 0:
+                                    rel = abs(nv - ov) / abs(ov)
+                                    # Exclude extreme >2.5x jumps (likely 3M vs YTD or scope change, not IAS 8 restatement)
+                                    if 0.01 < rel < 1.50:
+                                        rest_diffs[ak] = {"original_pkr": round(ov, 2), "comparative_restated_pkr": round(nv, 2), "pct_diff": round((nv - ov) / abs(ov) * 100.0, 2)}
+                            if rest_diffs:
+                                ex.is_restated = True
+                                r_msg = f"IAS 8 Restatement detected vs comparative FY{st.source_fiscal_year} ({st.source_file}): {list(rest_diffs.keys())}"
+                                ex.audit_notes = f"{ex.audit_notes}; {r_msg}" if ex.audit_notes else r_msg
+                                _record_statement_audit(
+                                    db,
+                                    company_id=company.id,
+                                    ticker=ticker,
+                                    fiscal_year=ex.fiscal_year,
+                                    period_type=ex.period_type,
+                                    basis=ex.basis,
+                                    statement_type=ex.statement_type,
+                                    action="RESTATEMENT_DETECTED",
+                                    reason=r_msg,
+                                    previous_statement_id=ex.id,
+                                    new_statement_id=ex.id,
+                                    previous_status=ex.validation_status,
+                                    new_status=ex.validation_status,
+                                    previous_source_file=ex.source_file_name,
+                                    new_source_file=st.source_file,
+                                    previous_scale=ex.reporting_scale,
+                                    new_scale=st.reporting_scale,
+                                    changed_items_json=json.dumps(rest_diffs),
+                                )
+                                db.flush()
+                        upgrade_reason = (
+                            _needs_verified_upgrade(
+                                ex=ex,
+                                ex_items=ex_items,
+                                st=st,
+                                st_ped=ped,
+                                ref_sc=ref_sc,
+                                fye_hint=fye_hint,
+                                repair_scale_clashes=repair_scale_clashes,
+                            )
+                            if upgrade_verified_enrichments
+                            else None
+                        )
                         is_scale_clash = (
                             repair_scale_clashes
                             and ref_sc is not None
@@ -1280,82 +2033,60 @@ def _run_ingestion_pass(
                             and abs(st.reporting_scale - ref_sc) < 1e-3
                             and st.validation_status == "VERIFIED"
                         )
-                        if not is_scale_clash:
-                            # If both old & new CF statements are VERIFIED, backfill missing/corrupted D&A without downgrading
-                            if key[3] == "CF" and st.validation_status == "VERIFIED":
-                                new_da = next((li for li in st.line_items if li.concept_code == "depreciation_amortisation"), None)
-                                if new_da is not None and abs(new_da.reported_value * st.reporting_scale) >= 500_000.0:
-                                    old_da = (
-                                        db.query(FinancialLineItem)
-                                        .filter(
-                                            FinancialLineItem.statement_id == ex.id,
-                                            FinancialLineItem.concept_code == "depreciation_amortisation",
-                                        )
-                                        .first()
-                                    )
-                                    conv_rep = new_da.reported_value * (st.reporting_scale / (ex.reporting_scale or 1000.0))
-                                    conv_pkr = new_da.reported_value * st.reporting_scale
-                                    if old_da is None:
+                        if not is_scale_clash and not upgrade_reason:
+                            # Same-PDF-only non-destructive backfill (NEVER attach a page_number from a different PDF!)
+                            if st.validation_status == "VERIFIED" and st.source_sha256 == ex.source_doc_sha256:
+                                ex_codes = {li.concept_code: li for li in ex_items}
+                                for want_code in ("depreciation_amortisation", "capex", "share_of_profit_associates", "net_cash_cfi", "eps_basic"):
+                                    new_li = next((li for li in st.line_items if li.concept_code == want_code), None)
+                                    if new_li is None:
+                                        continue
+                                    if want_code == "depreciation_amortisation" and abs(new_li.reported_value * st.reporting_scale) < 500_000.0:
+                                        continue
+                                    old_li = ex_codes.get(want_code)
+                                    isc_new = 1.0 if want_code in ("eps_basic", "eps_diluted", "dps") else st.reporting_scale
+                                    conv_rep = new_li.reported_value if want_code in ("eps_basic", "eps_diluted", "dps") else new_li.reported_value * (st.reporting_scale / (ex.reporting_scale or 1000.0))
+                                    conv_pkr = new_li.reported_value * isc_new
+                                    if old_li is None:
                                         db.add(
                                             FinancialLineItem(
                                                 statement_id=ex.id,
-                                                concept_code="depreciation_amortisation",
-                                                raw_label=new_da.raw_label[:255],
-                                                raw_value_text=new_da.raw_value_text,
+                                                concept_code=want_code,
+                                                raw_label=new_li.raw_label[:255],
+                                                raw_value_text=new_li.raw_value_text[:100] if new_li.raw_value_text else None,
                                                 reported_value=conv_rep,
                                                 normalized_value_pkr=conv_pkr,
-                                                page_number=new_da.page_number,
-                                                note_ref=new_da.note_ref,
-                                                is_comparative=bool(new_da.is_comparative),
+                                                page_number=new_li.page_number,
+                                                note_ref=new_li.note_ref[:50] if new_li.note_ref else None,
+                                                is_comparative=bool(new_li.is_comparative),
                                                 verification_status="VERIFIED",
-                                            )
-                                        )
-                                        db.flush()
-                                    elif abs(old_da.normalized_value_pkr) < 500_000.0:
-                                        old_da.raw_label = new_da.raw_label[:255]
-                                        old_da.reported_value = conv_rep
-                                        old_da.normalized_value_pkr = conv_pkr
-                                        old_da.page_number = new_da.page_number
-                                        db.flush()
-                            # Non-destructively backfill missing share_of_profit_associates on VERIFIED PL statements
-                            if key[3] == "PL" and st.validation_status == "VERIFIED":
-                                new_assoc = next((li for li in st.line_items if li.concept_code == "share_of_profit_associates"), None)
-                                if new_assoc is not None:
-                                    old_assoc = (
-                                        db.query(FinancialLineItem)
-                                        .filter(
-                                            FinancialLineItem.statement_id == ex.id,
-                                            FinancialLineItem.concept_code == "share_of_profit_associates",
-                                        )
-                                        .first()
-                                    )
-                                    if old_assoc is None:
-                                        conv_rep = new_assoc.reported_value * (st.reporting_scale / (ex.reporting_scale or 1000.0))
-                                        conv_pkr = new_assoc.reported_value * st.reporting_scale
-                                        db.add(
-                                            FinancialLineItem(
-                                                statement_id=ex.id,
-                                                concept_code="share_of_profit_associates",
-                                                raw_label=new_assoc.raw_label[:255],
-                                                raw_value_text=new_assoc.raw_value_text,
-                                                reported_value=conv_rep,
-                                                normalized_value_pkr=conv_pkr,
-                                                page_number=new_assoc.page_number,
-                                                note_ref=new_assoc.note_ref,
-                                                is_comparative=bool(new_assoc.is_comparative),
-                                                verification_status="VERIFIED",
+                                                value_origin=getattr(new_li, "value_origin", "REPORTED") or "REPORTED",
+                                                verification_evidence=new_li.verification_evidence,
+                                                bbox_json=json.dumps(new_li.bbox) if new_li.bbox else None,
                                             )
                                         )
                                         db.flush()
                             preserved_verified_count += 1
                             continue
-                        repair_msg = f"SCALE_CLASH_REPAIRED: {ex.reporting_scale:g} -> {st.reporting_scale:g} (aligned to {ref_sc:g})"
+                        repair_msg = upgrade_reason or f"SCALE_CLASH_REPAIRED: {ex.reporting_scale:g} -> {st.reporting_scale:g} (aligned to {ref_sc:g})"
                         extra_note = f"{extra_note}; {repair_msg}" if extra_note else repair_msg
+                        prev_audit_meta = {
+                            "prev_id": ex.id,
+                            "prev_status": ex.validation_status,
+                            "prev_src": ex.source_file_name,
+                            "prev_scale": ex.reporting_scale,
+                            "diff_json": _build_changed_items_diff(ex_items, st.line_items, st.reporting_scale),
+                            "reason": repair_msg,
+                            "action": "UPGRADED_VERIFIED" if upgrade_reason else "SCALE_RECALIBRATED",
+                            "was_restated": bool(ex.is_restated),
+                        }
+                        if prev_audit_meta["was_restated"]:
+                            restated = True
                         ticker_issues.append(
                             DataQualityIssue(
                                 entity_type="EXTRACTION",
                                 entity_id=f"{ticker}:{key[0]}:{key[1]}:{key[2]}:{key[3]}",
-                                issue_type="SCALE_CLASH_REPAIRED",
+                                issue_type="VERIFIED_STATEMENT_UPGRADED" if upgrade_reason else "SCALE_CLASH_REPAIRED",
                                 severity="INFO",
                                 description=repair_msg,
                                 source_reference=st.source_file,
@@ -1366,6 +2097,7 @@ def _run_ingestion_pass(
                         db.flush()
                         upgraded_count += 1
                     else:
+                        prev_audit_meta = None
                         new_q = _QUALITY_RANK.get(st.validation_status, 1)
                         old_q = _QUALITY_RANK.get(ex.validation_status, 1)
                         old_items_n = existing_item_counts.get(ex.id, 0)
@@ -1380,6 +2112,18 @@ def _run_ingestion_pass(
                         else:
                             continue
                 else:
+                    prev_audit_meta = None
+                    # Guard against introducing a new VERIFIED statement that clashes on reporting_scale
+                    # with already-VERIFIED sibling statements of the same (fy, period, basis).
+                    if (
+                        st.validation_status == "VERIFIED"
+                        and ref_sc is not None
+                        and abs(st.reporting_scale - ref_sc) > 1e-3
+                    ):
+                        st.validation_status = "REVIEW_REQUIRED"
+                        st.validation_errors = list(st.validation_errors or []) + [
+                            f"Intra-filing scale mismatch ({st.reporting_scale:g} vs verified sibling {ref_sc:g})"
+                        ]
                     inserted_count += 1
 
                 if st.validation_status != "VERIFIED" and st.validation_errors:
@@ -1395,6 +2139,39 @@ def _run_ingestion_pass(
                     )
 
                 added_items = _persist_statement_row(db, company.id, st, ped, fd, pub_dt, restated, extra_note)
+                if prev_audit_meta is not None:
+                    new_fs_row = (
+                        db.query(FinancialStatement)
+                        .filter_by(
+                            company_id=company.id,
+                            fiscal_year=st.fiscal_year,
+                            period_type=st.period_type,
+                            basis=st.basis,
+                            statement_type=st.statement_type,
+                        )
+                        .order_by(FinancialStatement.id.desc())
+                        .first()
+                    )
+                    _record_statement_audit(
+                        db,
+                        company_id=company.id,
+                        ticker=ticker,
+                        fiscal_year=st.fiscal_year,
+                        period_type=st.period_type,
+                        basis=st.basis,
+                        statement_type=st.statement_type,
+                        action=prev_audit_meta["action"],
+                        reason=prev_audit_meta["reason"],
+                        previous_statement_id=prev_audit_meta["prev_id"],
+                        new_statement_id=new_fs_row.id if new_fs_row else None,
+                        previous_status=prev_audit_meta["prev_status"],
+                        new_status=st.validation_status,
+                        previous_source_file=prev_audit_meta["prev_src"],
+                        new_source_file=st.source_file,
+                        previous_scale=prev_audit_meta["prev_scale"],
+                        new_scale=st.reporting_scale,
+                        changed_items_json=prev_audit_meta["diff_json"],
+                    )
                 total_stmts_persisted += 1
                 total_line_items_persisted += added_items
 
@@ -1433,9 +2210,24 @@ def _run_ingestion_pass(
                 flush=True,
             )
 
-        summary_payload = {
+        if tickers is None and only_filenames is None:
+            summary_payload = rebuild_ingestion_summary(
+                db=db,
+                mode="QUARTERLY_INCREMENTAL" if quarterly_mode else "FULL",
+                last_pass_stats={
+                    "pdfs_processed": total_pdfs_processed,
+                    "statements_written_in_pass": total_stmts_persisted,
+                    "line_items_written_in_pass": total_line_items_persisted,
+                    "preserved_verified_count": preserved_verified_count,
+                    "upgraded_count": upgraded_count,
+                    "inserted_count": inserted_count,
+                },
+            )
+            return summary_payload
+
+        return {
             "generated_at_utc": dt.datetime.now(dt.timezone.utc).isoformat(),
-            "mode": "QUARTERLY_INCREMENTAL" if quarterly_mode else ("ANNUAL_INCREMENTAL" if tickers else "FULL"),
+            "mode": "QUARTERLY_INCREMENTAL" if quarterly_mode else "ANNUAL_INCREMENTAL",
             "companies_processed": len(summary_rows),
             "pdfs_processed": total_pdfs_processed,
             "statements_persisted": total_stmts_persisted,
@@ -1448,10 +2240,103 @@ def _run_ingestion_pass(
             "rejected": status_totals["REJECTED"],
             "companies": summary_rows,
         }
-        (PROCESSED_DIR / "ingestion_summary.json").write_text(json.dumps(summary_payload, indent=2), encoding="utf-8")
-        return summary_payload
     finally:
         db.close()
+
+
+def rebuild_ingestion_summary(
+    db: Optional[Session] = None,
+    mode: str = "FULL_AUTHORITATIVE",
+    last_pass_stats: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    """Build data/processed/ingestion_summary.json authoritatively from the live SQLite database."""
+    own_session = db is None
+    sess = db or SessionLocal()
+    try:
+        company_rows = (
+            sess.query(Company, Sector)
+            .join(Sector, Company.sector_id == Sector.id)
+            .order_by(Company.ticker)
+            .all()
+        )
+        summary_rows: List[Dict[str, Any]] = []
+        status_totals = {"VERIFIED": 0, "REVIEW_REQUIRED": 0, "REJECTED": 0}
+        origin_totals: Dict[str, int] = {}
+        total_stmts = 0
+        total_items = 0
+        total_pdfs_on_disk = 0
+
+        for company, sector in company_rows:
+            ticker = company.ticker
+            ann_dir = REPORTS_DIR / ticker
+            q_dir = QUARTERLY_REPORTS_DIR / ticker
+            n_ann = len(list(ann_dir.glob("*.pdf"))) if ann_dir.exists() else 0
+            n_q = len(list(q_dir.glob("*.pdf"))) if q_dir.exists() else 0
+            total_pdfs_on_disk += n_ann + n_q
+
+            stmts = (
+                sess.query(FinancialStatement)
+                .filter(FinancialStatement.company_id == company.id)
+                .all()
+            )
+            st_ids = [s.id for s in stmts]
+            n_items = (
+                sess.query(FinancialLineItem)
+                .filter(FinancialLineItem.statement_id.in_(st_ids))
+                .count()
+                if st_ids
+                else 0
+            )
+            total_stmts += len(stmts)
+            total_items += n_items
+
+            comp_counts = {"VERIFIED": 0, "REVIEW_REQUIRED": 0, "REJECTED": 0}
+            years: set[int] = set()
+            for fs_row in stmts:
+                vs = fs_row.validation_status or "REVIEW_REQUIRED"
+                comp_counts[vs] = comp_counts.get(vs, 0) + 1
+                status_totals[vs] = status_totals.get(vs, 0) + 1
+                years.add(fs_row.fiscal_year)
+
+            summary_rows.append({
+                "ticker": ticker,
+                "sector": sector.code,
+                "annual_pdfs": n_ann,
+                "quarterly_pdfs": n_q,
+                "pdfs_scanned": n_ann + n_q,
+                "statements_persisted": len(stmts),
+                "line_items_persisted": n_items,
+                "years_covered": sorted(years),
+                "verified": comp_counts["VERIFIED"],
+                "review_required": comp_counts["REVIEW_REQUIRED"],
+                "rejected": comp_counts["REJECTED"],
+            })
+
+        for (vo,) in sess.query(FinancialLineItem.value_origin).all():
+            k = vo or "REPORTED"
+            origin_totals[k] = origin_totals.get(k, 0) + 1
+
+        payload: Dict[str, Any] = {
+            "generated_at_utc": dt.datetime.now(dt.timezone.utc).isoformat(),
+            "mode": mode,
+            "companies_processed": len(summary_rows),
+            "pdfs_processed": total_pdfs_on_disk,
+            "statements_persisted": total_stmts,
+            "line_items_persisted": total_items,
+            "verified": status_totals["VERIFIED"],
+            "review_required": status_totals["REVIEW_REQUIRED"],
+            "rejected": status_totals["REJECTED"],
+            "line_items_by_origin": origin_totals,
+            "companies": summary_rows,
+        }
+        if last_pass_stats:
+            payload["last_pass_stats"] = last_pass_stats
+        PROCESSED_DIR.mkdir(parents=True, exist_ok=True)
+        (PROCESSED_DIR / "ingestion_summary.json").write_text(json.dumps(payload, indent=2), encoding="utf-8")
+        return payload
+    finally:
+        if own_session:
+            sess.close()
 
 
 def run_ingestion_pipeline(
@@ -1461,6 +2346,7 @@ def run_ingestion_pipeline(
     preserve_verified: bool = True,
     repair_scale_clashes: bool = False,
     only_filenames: Optional[set[str]] = None,
+    upgrade_verified_enrichments: bool = False,
 ) -> Dict[str, Any]:
     """Execute Annual PDF extraction, calibration, deduplication, and immutability-safe persistence."""
     return _run_ingestion_pass(
@@ -1471,12 +2357,15 @@ def run_ingestion_pipeline(
         repair_scale_clashes=repair_scale_clashes,
         quarterly_mode=False,
         only_filenames=only_filenames,
+        upgrade_verified_enrichments=upgrade_verified_enrichments,
     )
 
 
 def run_quarterly_ingestion_pipeline(
     tickers: Optional[List[str]] = None,
     enable_ocr_fallback: bool = True,
+    repair_scale_clashes: bool = False,
+    upgrade_verified_enrichments: bool = False,
 ) -> Dict[str, Any]:
     """Execute incremental Quarterly/Half-Yearly extraction and immutability-safe persistence."""
     return _run_ingestion_pass(
@@ -1484,8 +2373,9 @@ def run_quarterly_ingestion_pipeline(
         enable_ocr_fallback=enable_ocr_fallback,
         force_reextract=True,
         preserve_verified=True,
-        repair_scale_clashes=False,
+        repair_scale_clashes=repair_scale_clashes,
         quarterly_mode=True,
+        upgrade_verified_enrichments=upgrade_verified_enrichments,
     )
 
 

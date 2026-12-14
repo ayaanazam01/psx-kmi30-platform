@@ -62,7 +62,7 @@
 - **LUCK:** Resolved (FY2026 E&L identity + Q1 FY2027 verified; FY2023 unlabeled Net Revenue subtotal & D&A scheduled for Stage 2 rebuild).
 - **MARI:** Resolved (FY2026 sidebar auditor guard fixed + Q1 FY2027 digital PDF newly unpacked).
 - **NRL:** Resolved (FY2026 levy revenue-deduction guard fixed + Q1 FY2027 TTM verified).
-- **PRL:** Resolved (FY2026 PAT alias fixed + Q1 FY2027 TTM verified).
+- **PRL:** Resolved (FY2026 PAT alias fixed + Q1 FY2027 TTM verified; `PRL` H1 FY2023 source PDF independently verified via official PRL Investor Relations `https://www.prl.com.pk/downloads/Half_yearly_report_Dec_22.pdf`, HTTP 200, SHA-256 `d860651e3f45f952bae5247c79e610468f02b4155c054c1303fd606d448c3078`, renamed to `PRL_Quarterly_Period_Ended_2022-12-31_HalfYearly_d86065.pdf`, and re-ingested with exact cumulative H1 revenue `130.35B` PKR).
 
 ## 5. External Upstream Limitations (Honest Disclosure)
 - `dps.psx.com.pk/historical` is protected by Google reCAPTCHA and is NOT scraped; daily OHLCV is fetched via `yfinance` and cross-checked against live PSX company-page quotes (`dps.psx.com.pk/company/<TICKER>`).

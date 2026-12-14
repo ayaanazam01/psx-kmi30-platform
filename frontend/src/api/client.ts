@@ -28,6 +28,8 @@ export interface DivergenceDetails {
   median_value: number | null;
   spread_ratio: number;
   max_min_ratio: number;
+  category?: string | null;
+  explanation?: string | null;
 }
 
 export interface ModelBreakdownItem {
@@ -127,8 +129,24 @@ export interface ValuationResponse {
   } | null;
   beta_bottom_up?: number | null;
   valuation_confidence?: 'HIGH' | 'MODERATE' | 'LOW' | string | null;
+  macro_provenance?: {
+    risk_free_rate?: number;
+    observation_date?: string | null;
+    effective_date?: string | null;
+    sbp_policy_rate?: number;
+    sbp_policy_effective_date?: string | null;
+    source?: string | null;
+    source_url?: string | null;
+    wacc_sovereign_floor?: number | null;
+    wacc_sovereign_floor_spread_bps?: number;
+    wacc_sovereign_floor_applied?: boolean;
+    raw_wacc_pre_floor?: number | null;
+    wacc_sovereign_floor_rationale?: string | null;
+  } | null;
   trade_readiness?: {
     status: 'TRADE_READY' | 'RESEARCH_ONLY' | 'INSUFFICIENT_VERIFIED_DATA';
+    valuation_stance?: string | null;
+    investment_recommendation?: string | null;
     checks: Record<string, boolean>;
     reasons: string[];
     risk_flags: string[];
@@ -137,6 +155,7 @@ export interface ValuationResponse {
     annualized_volatility?: number | null;
     max_drawdown_1y?: number | null;
     cvar_95_daily?: number | null;
+    readiness_note?: string;
     disclaimer?: string;
   } | null;
 }
@@ -152,7 +171,10 @@ export interface ScreenerRow {
   statement_validation_status: StatementValidationStatus;
   valuation_status: ValuationStatus;
   base_period?: string | null;
+  basis?: string | null;
+  valuation_confidence?: string | null;
   trade_readiness_status?: 'TRADE_READY' | 'RESEARCH_ONLY' | 'INSUFFICIENT_VERIFIED_DATA';
+  trade_readiness_checks?: Record<string, boolean>;
   trade_readiness_reasons?: string[];
   risk_flags?: string[];
   fiscal_year_used: number | null;
@@ -176,6 +198,7 @@ export interface ScreenerRow {
   dividend_score: number | null;
   momentum_score: number | null;
   low_volatility_score: number | null;
+  data_completeness_score?: number | null;
   piotroski_f_score: number | null;
   shariah_compliant: boolean | null;
 }
@@ -199,6 +222,7 @@ export const api = axios.create({
 export interface ProvenanceCell {
   normalized_value_pkr: number;
   reported_value: number;
+  raw_value_text?: string | null;
   reporting_scale: number;
   page_number?: number | null;
   note_ref?: string | null;
@@ -208,6 +232,9 @@ export interface ProvenanceCell {
   is_comparative: boolean;
   bbox?: number[] | null;
   extraction_method?: string;
+  verification_status?: string;
+  value_origin?: 'REPORTED' | 'DERIVED' | 'REPAIRED' | 'UNVERIFIED' | string;
+  verification_evidence?: string | null;
 }
 
 export function fmtPKRCompact(val: number | null | undefined): string {
@@ -269,11 +296,65 @@ export function sortNullLast<T>(
   return [...valid, ...nulls];
 }
 
+const MULTIPLE_RATIO_CODES = new Set([
+  'current_ratio',
+  'quick_ratio',
+  'cash_ratio',
+  'ocf_to_current_liabilities',
+  'debt_to_equity',
+  'liabilities_to_equity',
+  'net_debt_to_ebitda',
+  'cfo_to_net_income',
+]);
+
+/**
+ * Format fundamental ratios cleanly by unit and metric semantics:
+ * - Multiple-style ratios (Current Ratio, Debt/Equity, CFO/NI, Net Debt/EBITDA) render as "1.85x"
+ * - Percentage-style ratios (margins, ROE, ROA, growth, yield) render as "24.50%"
+ * - Monetary PKR values render compactly; DAYS render as "42.1 d"; TIMES render as "8.40x"
+ */
+export function formatFundamentalValue(
+  metricCode: string,
+  unit: string,
+  val: number | null | undefined,
+): string {
+  if (val === null || val === undefined || !Number.isFinite(val)) return 'N/A';
+  if (unit === 'PKR') return fmtPKRCompact(val);
+  if (unit === 'PKR_PER_SHARE') return `PKR ${fmtNum(val, 2)}`;
+  if (unit === 'DAYS') return `${fmtNum(val, 1)} d`;
+  if (unit === 'TIMES' || MULTIPLE_RATIO_CODES.has(metricCode)) return `${fmtNum(val, 2)}x`;
+  if (unit === 'RATIO' || unit === 'PCT') return `${(val * 100).toFixed(2)}%`;
+  return fmtNum(val, 2);
+}
+
 export function classificationLabel(cls?: string | null): string {
-  if (cls === 'Potentially Undervalued') {
-    return 'Screening Candidates (Valuation Methods Disagree)';
-  }
   return cls || 'Insufficient Verified Data';
+}
+
+export function tradeReadinessBadge(status?: string | null): string {
+  switch (status) {
+    case 'TRADE_READY':
+      return 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30';
+    case 'RESEARCH_ONLY':
+      return 'bg-amber-500/15 text-amber-300 border-amber-500/30';
+    case 'INSUFFICIENT_VERIFIED_DATA':
+      return 'bg-rose-500/15 text-rose-300 border-rose-500/30';
+    default:
+      return 'bg-slate-800 text-slate-400 border-slate-700';
+  }
+}
+
+export function tradeReadinessLabel(status?: string | null): string {
+  switch (status) {
+    case 'TRADE_READY':
+      return 'TRADE READY';
+    case 'RESEARCH_ONLY':
+      return 'RESEARCH ONLY';
+    case 'INSUFFICIENT_VERIFIED_DATA':
+      return 'DATA BLOCKED';
+    default:
+      return 'UNRATED';
+  }
 }
 
 export function classificationBadge(cls?: string | null): string {
@@ -295,6 +376,7 @@ export function classificationBadge(cls?: string | null): string {
 
 export const endpoints = {
   health: () => api.get('/health').then((r) => r.data),
+  systemStatus: () => api.get('/system/status').then((r) => r.data),
   universe: () => api.get('/universe').then((r) => r.data),
   dashboard: () => api.get('/universe/dashboard').then((r) => r.data),
   company: (ticker: string) => api.get(`/companies/${ticker}`).then((r) => r.data),

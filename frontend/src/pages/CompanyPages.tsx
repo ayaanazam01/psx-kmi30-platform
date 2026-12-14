@@ -1,11 +1,11 @@
 /* Company Overview, Financial Statements, Ratio Analysis & Forensic Quality Pages */
 
-import { ProvenanceDrawer, QualityStatusBadge } from '../components/ui';
+import { ProvenanceDrawer, QualityStatusBadge, TradeReadinessBadge } from '../components/ui';
 import { useParams, Link } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { Area, AreaChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { AlertTriangle, CheckCircle2, ExternalLink, FileSearch, ShieldCheck, ShieldAlert, XCircle } from 'lucide-react';
-import { classificationBadge, endpoints, fmtNum, fmtPKR, fmtPKRCompact, fmtPct, fmtUpsidePct, ProvenanceCell } from '../api/client';
+import { classificationBadge, endpoints, fmtNum, fmtPKR, fmtPKRCompact, fmtPct, fmtUpsidePct, formatFundamentalValue, ProvenanceCell } from '../api/client';
 import { useState } from 'react';
 
 // --- CompanyOverviewPage.tsx ---
@@ -13,8 +13,9 @@ import { useState } from 'react';
 export function CompanyOverviewPage({ selectedTicker }: { selectedTicker: string }) {
   const params = useParams();
   const ticker = (params.ticker || selectedTicker).toUpperCase();
+  const [priceSeriesMode, setPriceSeriesMode] = useState<'adjusted_close' | 'close'>('adjusted_close');
 
-  const { data: comp, isLoading } = useQuery({
+  const { data: comp, isLoading, isError } = useQuery({
     queryKey: ['company', ticker],
     queryFn: () => endpoints.company(ticker),
   });
@@ -25,29 +26,36 @@ export function CompanyOverviewPage({ selectedTicker }: { selectedTicker: string
   });
 
   if (isLoading) return <div className="p-8 text-slate-400 font-mono text-sm">Loading {ticker} Research Dossier...</div>;
-  if (!comp) return <div className="p-8 text-rose-400">Company not found.</div>;
+  if (isError || !comp) return <div className="p-8 text-rose-400">Company not found or failed to load.</div>;
 
   const sc = comp.scenarios || {};
   const analytics = mkt?.analytics || {};
   const prices = mkt?.prices || [];
+  const pillars = comp.quant_rank?.pillars || null;
 
   return (
     <div className="space-y-6">
       <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
         <div>
-          <div className="flex items-center gap-2.5 flex-wrap">
+          <div className="flex items-center gap-2 flex-wrap">
             <h1 className="text-2xl font-bold text-white">{comp.name} ({comp.ticker})</h1>
             <QualityStatusBadge
               status={comp.valuation_status}
               fiscalYearUsed={comp.fiscal_year_used}
               warning={comp.valuation_data_warning}
             />
+            {comp.trade_readiness && (
+              <TradeReadinessBadge
+                status={comp.trade_readiness.status}
+                reasons={comp.trade_readiness.reasons}
+              />
+            )}
             <span className={`px-2.5 py-0.5 text-xs rounded border ${classificationBadge(comp.valuation_classification)}`}>
-              {comp.valuation_classification}
+              Stance: {comp.valuation_classification}
             </span>
           </div>
-          <p className="text-xs text-slate-400 mt-1">
-            Sector: {comp.sector_name} &bull; FY Covered: {(comp.years_covered || []).join(', ') || 'None'}
+          <p className="text-xs text-slate-400 mt-1 font-mono">
+            Sector: {comp.sector_name} &bull; Base: {comp.base_period || `FY${comp.fiscal_year_used ?? '?'}`} ({comp.basis || 'VERIFIED'}) &bull; Confidence: {comp.valuation_confidence || 'N/A'} &bull; FY Covered: {(comp.years_covered || []).join(', ') || 'None'}
           </p>
         </div>
 
@@ -115,10 +123,28 @@ export function CompanyOverviewPage({ selectedTicker }: { selectedTicker: string
       {/* Price Chart + Corporate Actions */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         <div className="lg:col-span-2 bg-[#111827] border border-slate-800 rounded-xl p-5">
-          <div className="flex items-center justify-between mb-3">
-            <h2 className="text-sm font-semibold text-white">Historical Market Price (PKR)</h2>
+          <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+            <div className="flex items-center gap-2">
+              <h2 className="text-sm font-semibold text-white">Historical Market Price (PKR)</h2>
+              <div className="flex items-center gap-1 bg-slate-900 border border-slate-800 rounded p-0.5 text-[10px] font-mono">
+                <button
+                  type="button"
+                  onClick={() => setPriceSeriesMode('adjusted_close')}
+                  className={`px-2 py-0.5 rounded ${priceSeriesMode === 'adjusted_close' ? 'bg-emerald-500/20 text-emerald-300' : 'text-slate-400'}`}
+                >
+                  Split/Div Adj
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPriceSeriesMode('close')}
+                  className={`px-2 py-0.5 rounded ${priceSeriesMode === 'close' ? 'bg-emerald-500/20 text-emerald-300' : 'text-slate-400'}`}
+                >
+                  Raw Close
+                </button>
+              </div>
+            </div>
             <div className="text-xs font-mono text-slate-400">
-              52W: {fmtNum(analytics.low_52w)} &ndash; {fmtNum(analytics.high_52w)} | 12M Return: {fmtPct(analytics.return_12m)}
+              52W (Adj): {fmtNum(analytics.low_52w)} &ndash; {fmtNum(analytics.high_52w)} | 12M Return: {fmtPct(analytics.return_12m)}
             </div>
           </div>
           <div className="h-64">
@@ -127,7 +153,14 @@ export function CompanyOverviewPage({ selectedTicker }: { selectedTicker: string
                 <XAxis dataKey="date" tick={{ fill: '#64748b', fontSize: 10 }} minTickGap={45} />
                 <YAxis domain={['auto', 'auto']} tick={{ fill: '#94a3b8', fontSize: 11 }} />
                 <Tooltip contentStyle={{ backgroundColor: '#0f172a', borderColor: '#334155', fontSize: 12 }} />
-                <Area type="monotone" dataKey="close" name="Close PKR" stroke="#10b981" fill="#10b981" fillOpacity={0.18} />
+                <Area
+                  type="monotone"
+                  dataKey={priceSeriesMode}
+                  name={priceSeriesMode === 'adjusted_close' ? 'Adjusted Close PKR' : 'Raw Close PKR'}
+                  stroke="#10b981"
+                  fill="#10b981"
+                  fillOpacity={0.18}
+                />
               </AreaChart>
             </ResponsiveContainer>
           </div>
@@ -153,6 +186,49 @@ export function CompanyOverviewPage({ selectedTicker }: { selectedTicker: string
           </div>
         </div>
       </div>
+
+      {/* 8-Pillar Quantitative Ranking Attribution */}
+      {pillars && (
+        <div className="bg-[#111827] border border-slate-800 rounded-xl p-5 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="text-sm font-semibold text-white">
+                Why Rank #{comp.quant_rank?.kmi30_rank ?? '-'} &mdash; 8-Pillar Cross-Sectional Factor Attribution
+              </h2>
+              <p className="text-[11px] text-slate-400 mt-0.5">
+                Composite {fmtNum(comp.quant_rank?.composite_score, 1)} / 100 | Sector Rank #{comp.quant_rank?.sector_rank ?? '-'} | Pillar Coverage {fmtPct(comp.quant_rank?.data_completeness_score, 0)} (missing pillars re-weighted automatically)
+              </p>
+            </div>
+            {comp.trade_readiness?.reasons?.length > 0 && (
+              <span className="text-[11px] font-mono text-amber-300">
+                Readiness Notes: {comp.trade_readiness.reasons[0]}
+              </span>
+            )}
+          </div>
+          <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-2.5 font-mono text-xs">
+            {[
+              ['Cash Flow', '20%', pillars.cash_flow_score],
+              ['Growth', '20%', pillars.growth_score],
+              ['Value', '16%', pillars.value_score],
+              ['Quality', '14%', pillars.quality_score],
+              ['Momentum', '10%', pillars.momentum_score],
+              ['Balance Sht', '7%', pillars.balance_sheet_score],
+              ['Dividend', '7%', pillars.dividend_score],
+              ['Low Vol', '6%', pillars.low_volatility_score],
+            ].map(([lbl, wt, val]) => (
+              <div key={String(lbl)} className="bg-slate-900/80 border border-slate-800 rounded-lg p-2.5">
+                <div className="text-[10px] text-slate-400 flex justify-between">
+                  <span>{String(lbl)}</span>
+                  <span className="text-slate-500">{String(wt)}</span>
+                </div>
+                <div className="text-sm font-bold text-white mt-1">
+                  {val !== null && val !== undefined ? fmtNum(Number(val), 1) : 'N/A'}
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
 
       {/* Executive Thesis, Strengths, Risks & Limitations */}
       <div className="bg-[#111827] border border-slate-800 rounded-xl p-5 space-y-4">
@@ -206,16 +282,18 @@ export function FinancialStatementsPage({ selectedTicker }: { selectedTicker: st
     cell?: ProvenanceCell | null;
   }>({ open: false });
 
-  const { data, isLoading } = useQuery({
+  const { data, isLoading, isError } = useQuery({
     queryKey: ['financials', ticker, basis],
     queryFn: () => endpoints.financials(ticker, basis),
   });
 
   if (isLoading) return <div className="p-8 text-slate-400 font-mono text-sm">Loading {ticker} Statements...</div>;
+  if (isError || !data) return <div className="p-8 text-rose-400 font-mono text-sm">Failed to load {ticker} financial statements.</div>;
 
   const years: number[] = data?.years || [];
   const rows: any[] = data?.statements?.[tab] || [];
   const bases: string[] = data?.available_bases || [];
+  const tabMeta: any[] = (data?.metadata || []).filter((m: any) => m.statement_type === tab);
 
   const formatCellVal = (concept: string, val: number) => {
     if (concept === 'eps_basic' || concept === 'eps_diluted') return `${fmtNum(val, 2)} PKR`;
@@ -269,6 +347,27 @@ export function FinancialStatementsPage({ selectedTicker }: { selectedTicker: st
           </button>
         ))}
       </div>
+
+      {/* Statement Verification & Scale Audit Strip */}
+      {tabMeta.length > 0 && (
+        <div className="flex flex-wrap gap-2 text-[10px] font-mono">
+          {tabMeta.map((m: any) => (
+            <div
+              key={`${m.fiscal_year}-${m.source_file_name}`}
+              title={`Source: ${m.source_file_name} | Period End: ${m.period_end_date} | Filing: ${m.filing_date} | Scale: x${m.reporting_scale} | Method: ${m.extraction_method}`}
+              className={`px-2 py-1 rounded border ${
+                m.validation_status === 'VERIFIED'
+                  ? 'bg-emerald-500/10 text-emerald-300 border-emerald-500/25'
+                  : m.validation_status === 'REVIEW_REQUIRED'
+                    ? 'bg-amber-500/10 text-amber-300 border-amber-500/25'
+                    : 'bg-rose-500/10 text-rose-300 border-rose-500/25'
+              }`}
+            >
+              FY{m.fiscal_year}: {m.validation_status} (&times;{fmtNum(m.reporting_scale, 0)})
+            </div>
+          ))}
+        </div>
+      )}
 
       {/* Multi-Year Table */}
       <div className="bg-[#111827] border border-slate-800 rounded-xl overflow-hidden">
@@ -362,12 +461,13 @@ export function RatioAnalysisPage({ selectedTicker }: { selectedTicker: string }
     cell: any;
   } | null>(null);
 
-  const { data, isLoading } = useQuery({
+  const { data, isLoading, isError } = useQuery({
     queryKey: ['ratios', ticker, basis],
     queryFn: () => endpoints.ratios(ticker, basis),
   });
 
   if (isLoading) return <div className="p-8 text-slate-400 font-mono text-sm">Loading {ticker} Ratios &amp; Shariah Scorecard...</div>;
+  if (isError || !data) return <div className="p-8 text-rose-400 font-mono text-sm">Failed to load {ticker} ratio analysis.</div>;
 
   const years: number[] = data?.years || [];
   const rows: any[] = data?.categories?.[cat] || [];
@@ -376,14 +476,6 @@ export function RatioAnalysisPage({ selectedTicker }: { selectedTicker: string }
   const shariahMeth = data?.shariah_methodology;
   const purFactor = latestShariah?.purification_factor ?? 0;
   const purAmount = divReceived * purFactor;
-
-  const formatMetricVal = (unit: string, v: number | null) => {
-    if (v === null || v === undefined) return 'N/A';
-    if (unit === 'RATIO' && Math.abs(v) <= 5) return `${(v * 100).toFixed(2)}%`;
-    if (unit === 'PKR') return fmtPKRCompact(v);
-    if (unit === 'DAYS') return `${fmtNum(v, 1)} d`;
-    return fmtNum(v, 2);
-  };
 
   return (
     <div className="space-y-6">
@@ -460,14 +552,14 @@ export function RatioAnalysisPage({ selectedTicker }: { selectedTicker: string }
                     <td className="px-4 py-2.5 text-slate-400 font-mono text-[11px]">{m.formula}</td>
                     {years.map((y) => {
                       const cell = m.values?.[String(y)];
-                      const valTxt = formatMetricVal(m.unit, cell?.value);
+                      const valTxt = formatFundamentalValue(m.metric_code, m.unit, cell?.value);
                       return (
                         <td
                           key={y}
                           title={cell?.status_reason || 'Click to inspect formula, inputs, period end, publication date & PDF source'}
                           className="px-4 py-2.5 text-right font-mono"
                         >
-                          {cell && cell.is_applicable ? (
+                          {cell ? (
                             <button
                               type="button"
                               onClick={() =>
@@ -475,15 +567,15 @@ export function RatioAnalysisPage({ selectedTicker }: { selectedTicker: string }
                                   metricName: m.metric_name,
                                   formula: m.formula,
                                   fy: `FY${y}`,
-                                  valueText: valTxt,
+                                  valueText: cell.is_applicable ? valTxt : 'N/A (Not Applicable)',
                                   cell,
                                 })
                               }
                               className={`underline decoration-dotted decoration-slate-600 hover:text-emerald-300 ${
-                                cell.value !== null ? 'text-white' : 'text-slate-500'
+                                cell.is_applicable && cell.value !== null ? 'text-white' : 'text-slate-500'
                               }`}
                             >
-                              {valTxt}
+                              {cell.is_applicable ? valTxt : 'N/A'}
                             </button>
                           ) : (
                             <span className="text-slate-600 text-[10px]">N/A</span>
@@ -555,42 +647,77 @@ export function RatioAnalysisPage({ selectedTicker }: { selectedTicker: string }
             </div>
             {latestShariah ? (
               <span
+                title={latestShariah.provenance_note || ''}
                 className={`inline-flex items-center gap-1 px-2.5 py-1 rounded text-xs font-mono border ${
+                  latestShariah.compliance_classification === 'VERIFIED_ISLAMIC_BANK' ||
+                  latestShariah.compliance_classification === 'VERIFIED_NOTE_PASS' ||
+                  latestShariah.compliance_classification === 'PASS_CONSERVATIVE_PROXY' ||
                   latestShariah.is_compliant
                     ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
-                    : 'bg-rose-500/15 text-rose-300 border-rose-500/30'
+                    : latestShariah.compliance_classification === 'PROXY_FLAGGED_FOOTNOTE_REQUIRED'
+                      ? 'bg-amber-500/15 text-amber-300 border-amber-500/30'
+                      : 'bg-rose-500/15 text-rose-300 border-rose-500/30'
                 }`}
               >
                 {latestShariah.is_compliant ? <ShieldCheck className="w-3.5 h-3.5" /> : <ShieldAlert className="w-3.5 h-3.5" />}
-                {latestShariah.is_compliant ? 'SHARIAH COMPLIANT' : 'SCREEN FLAGGED'}
+                {latestShariah.compliance_classification === 'VERIFIED_ISLAMIC_BANK'
+                  ? 'VERIFIED ISLAMIC BANK'
+                  : latestShariah.compliance_classification === 'VERIFIED_NOTE_PASS'
+                    ? 'VERIFIED PASS (AUDITED NOTE)'
+                    : latestShariah.compliance_classification === 'PASS_CONSERVATIVE_PROXY'
+                      ? 'PASS (CONSERVATIVE PROXY)'
+                      : latestShariah.compliance_classification === 'PROXY_FLAGGED_FOOTNOTE_REQUIRED'
+                        ? 'PROXY FLAGGED (FOOTNOTE NEEDED)'
+                        : latestShariah.compliance_classification === 'FAIL_VERIFIED_SCREEN'
+                          ? 'FAIL (VERIFIED SCREEN)'
+                          : latestShariah.is_compliant
+                            ? 'SHARIAH COMPLIANT'
+                            : 'SCREEN FLAGGED'}
               </span>
             ) : (
               <span className="text-xs text-slate-500">Unscreened</span>
             )}
           </div>
 
+          {latestShariah?.provenance_note && (
+            <div className="mb-3 text-[11px] text-slate-300 bg-slate-900/80 border border-slate-800 rounded-lg px-3 py-2 leading-relaxed">
+              {latestShariah.provenance_note}
+            </div>
+          )}
+
           {latestShariah ? (
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
               {[
-                { name: '1. Core Business Halal', ratio: latestShariah.core_business_compliant ? 'Halal' : 'Prohibited', limit: 'Allowed Activity', pass: latestShariah.core_business_compliant },
-                { name: '2. Interest-Bearing Debt / Assets', ratio: fmtPct(latestShariah.debt_to_assets, 2), limit: '< 37.0%', pass: latestShariah.debt_screen_passed },
-                { name: '3. Non-Compliant Inv. / Assets', ratio: fmtPct(latestShariah.non_compliant_investments_ratio, 2), limit: '< 33.0%', pass: latestShariah.investments_screen_passed },
-                { name: '4. Non-Compliant Income / Rev', ratio: fmtPct(latestShariah.non_compliant_income_ratio, 2), limit: '< 5.0%', pass: latestShariah.income_screen_passed },
-                { name: '5. Illiquid Assets / Total Assets', ratio: fmtPct(latestShariah.illiquid_to_assets_ratio, 2), limit: '> 25.0%', pass: latestShariah.illiquid_screen_passed },
-                { name: '6. Market Price > NLAPS', ratio: `${fmtNum(latestShariah.market_price)} vs ${fmtNum(latestShariah.net_liquid_assets_per_share)}`, limit: 'Price > NLAPS', pass: latestShariah.price_to_nlaps_passed },
-              ].map((s) => (
-                <div key={s.name} className="bg-slate-900/70 border border-slate-800 rounded-lg p-3 flex items-center justify-between">
-                  <div>
-                    <div className="text-slate-200 font-medium">{s.name}</div>
-                    <div className="text-[11px] text-slate-500 font-mono mt-0.5">
-                      Observed: {s.ratio} | Threshold: {s.limit}
+                { key: 'core_business', name: '1. Core Business Halal', ratio: latestShariah.core_business_compliant ? 'Halal' : 'Prohibited', limit: 'Allowed Activity', pass: latestShariah.core_business_compliant },
+                { key: 'debt_to_assets', name: '2. Interest-Bearing Debt / Assets', ratio: fmtPct(latestShariah.debt_to_assets, 2), limit: '< 37.0%', pass: latestShariah.debt_screen_passed },
+                { key: 'non_compliant_investments', name: '3. Non-Compliant Inv. / Assets', ratio: fmtPct(latestShariah.non_compliant_investments_ratio, 2), limit: '< 33.0%', pass: latestShariah.investments_screen_passed },
+                { key: 'non_compliant_income', name: '4. Non-Compliant Income / Rev', ratio: fmtPct(latestShariah.non_compliant_income_ratio, 2), limit: '< 5.0%', pass: latestShariah.income_screen_passed },
+                { key: 'illiquid_assets', name: '5. Illiquid Assets / Total Assets', ratio: fmtPct(latestShariah.illiquid_to_assets_ratio, 2), limit: '>= 25.0%', pass: latestShariah.illiquid_screen_passed },
+                { key: 'price_vs_nlaps', name: '6. Market Price >= NLAPS', ratio: `${fmtNum(latestShariah.market_price)} vs ${fmtNum(latestShariah.net_liquid_assets_per_share)}`, limit: 'Price >= NLAPS', pass: latestShariah.price_to_nlaps_passed },
+              ].map((s) => {
+                const basisTag = latestShariah.screen_data_basis?.[s.key];
+                const isProxy = basisTag === 'PROXY_UPPER_BOUND';
+                return (
+                  <div key={s.name} className="bg-slate-900/70 border border-slate-800 rounded-lg p-3 flex items-center justify-between gap-2">
+                    <div>
+                      <div className="text-slate-200 font-medium flex items-center gap-1.5 flex-wrap">
+                        <span>{s.name}</span>
+                        {basisTag && (
+                          <span className={`px-1.5 py-0.5 rounded text-[9px] font-mono ${isProxy ? 'bg-amber-500/15 text-amber-300' : 'bg-slate-800 text-slate-400'}`}>
+                            {isProxy ? 'PROXY' : basisTag === 'ISLAMIC_BANK_EXEMPT' ? 'EXEMPT' : 'VERIFIED'}
+                          </span>
+                        )}
+                      </div>
+                      <div className="text-[11px] text-slate-500 font-mono mt-0.5">
+                        Observed: {s.ratio} | Threshold: {s.limit}
+                      </div>
                     </div>
+                    <span className={`px-2 py-0.5 rounded text-[10px] font-mono shrink-0 ${s.pass ? 'bg-emerald-500/20 text-emerald-300' : isProxy ? 'bg-amber-500/20 text-amber-300' : 'bg-rose-500/20 text-rose-300'}`}>
+                      {s.pass ? 'PASS' : isProxy ? 'PROXY FLAG' : 'FAIL'}
+                    </span>
                   </div>
-                  <span className={`px-2 py-0.5 rounded text-[10px] font-mono ${s.pass ? 'bg-emerald-500/20 text-emerald-300' : 'bg-rose-500/20 text-rose-300'}`}>
-                    {s.pass ? 'PASS' : 'FAIL'}
-                  </span>
-                </div>
-              ))}
+                );
+              })}
             </div>
           ) : (
             <div className="text-xs text-slate-400">Insufficient financial statement items to compute KMI-30 screens.</div>
@@ -687,7 +814,7 @@ export function ForensicQualityPage({ selectedTicker }: { selectedTicker: string
           <div className="text-2xl font-bold font-mono text-white mt-1">
             {zCell?.is_applicable ? fmtNum(zCell?.value, 2) : 'N/A'}
           </div>
-          <div className="text-[11px] text-slate-400 mt-1">{zCell?.status_reason || 'Safe > 2.60'}</div>
+          <div className="text-[11px] text-slate-400 mt-1">{zCell?.status_reason || 'Safe > 2.90 | Grey 1.23-2.90'}</div>
         </div>
 
         <div className="bg-[#111827] border border-slate-800 rounded-xl p-4">

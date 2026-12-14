@@ -84,5 +84,6 @@ data/processed/
 data/exports/
 data/quarantine/
 data/staged/
+release_artifacts/
 .vercel
 .env*

@@ -731,7 +731,7 @@ def run_ml_research_pipeline() -> Dict[str, Any]:
                 and sharpe_net is not None
                 and sharpe_net > best_baseline_sharpe
             )
-            ml_promotion_status = "VALIDATED" if beats else ("EXPLORATORY" if mean_ic > 0.0 else "DISABLED")
+            ml_promotion_status = "VALIDATED" if beats else "DISABLED"
             null_res = not beats
 
             lim_note = (
@@ -804,7 +804,7 @@ def run_ml_research_pipeline() -> Dict[str, Any]:
 
         db.commit()
         any_beats = any(m["beats_baseline"] for m in model_reports)
-        overall_ml_status = "VALIDATED" if any_beats else ("EXPLORATORY" if any(m["mean_spearman_ic"] > 0 for m in model_reports) else "DISABLED")
+        overall_ml_status = "VALIDATED" if any_beats else "DISABLED"
         risk_layer = compute_portfolio_risk_layer(db)
         payload = {
             "generated_at_utc": dt.datetime.now(dt.timezone.utc).isoformat(),

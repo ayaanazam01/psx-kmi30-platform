@@ -1,0 +1,77 @@
+{
+  "schema_version": "1.0.0",
+  "verified_at_utc": "2026-12-14T02:00:00Z",
+  "regulatory_authority": "SECP S.R.O. 1278(I)/2024 — Clause VII of Part I of Fourth Schedule to the Companies Act, 2017 (Mandatory Shariah Disclosures)",
+  "override_policy": "Only replace conservative upper-bound face-of-statement proxies when the audited Fourth Schedule footnote explicitly breaks down Islamic vs. conventional amounts AND clears KMI-30 thresholds unambiguously without methodology sensitivity. Borderline or denominator-sensitive issuers (DGKC, HUBC, NML, OGDC) preserve conservative PROXY_FLAGGED_FOOTNOTE_REQUIRED status with full verbatim footnote citations.",
+  "disclosures": [
+    {
+      "ticker": "AIRLINK",
+      "fiscal_year": 2026,
+      "basis": "UNCONSOLIDATED",
+      "verified_for_override": true,
+      "source_pdf": "AIRLINK_AnnualReport_FY2026.pdf",
+      "source_note": "Note 25 (p.194) & Note 46 — Disclosure Requirement for Companies Not Engaged in Shariah Non-Permissible Activities (p.208)",
+      "conventional_interest_bearing_debt_pkr": 11200505768,
+      "islamic_financing_excluded_pkr": 16678082878,
+      "conventional_non_compliant_income_pkr": 240443661,
+      "audit_summary": "Audited Note 25 & Note 46 prove PKR 12.000B Shariah-compliant Sukuk + PKR 4.405B Islamic ST financing + PKR 0.273B Diminishing Musharakah leases (PKR 16.678B total Islamic). Conservative conventional debt = PKR 9.736B commercial banks + PKR 1.253B LT loans + PKR 0.211B non-Shariah leases = PKR 11.201B (23.27% of PKR 48.127B Total Assets, well below 37.0% KMI-30 ceiling). Non-Shariah income = PKR 0.240B (0.40% of revenue, <5.0%)."
+    },
+    {
+      "ticker": "PSO",
+      "fiscal_year": 2026,
+      "basis": "CONSOLIDATED",
+      "verified_for_override": true,
+      "source_pdf": "PSO_AnnualReport_FY2026.pdf",
+      "source_note": "Note 31 (p.301) & Note 45 — SECP S.R.O. 1278(I)/2024 Shariah Disclosures (pp.312-313)",
+      "conventional_interest_bearing_debt_pkr": 301221600000,
+      "islamic_financing_excluded_pkr": 119715537000,
+      "conventional_non_compliant_income_pkr": 18334273000,
+      "audit_summary": "Audited Note 31 & Note 45 prove PKR 117.016B ST Islamic financing + PKR 2.700B LT Islamic borrowings (PKR 119.716B Islamic total; LT 6.0B non-current + 3.2B current = 9.2B = 2.7B Islamic + 6.5B conventional exact). Even conservatively including 100% of PKR 23.233B IFRS 16 lease liabilities, conventional debt = PKR 301.222B (27.62% of PKR 1,090.409B Total Assets, well below 37.0%; 25.49% ex-leases). Audited non-Shariah income = PKR 18.334B (0.57% of net revenue, <5.0%)."
+    },
+    {
+      "ticker": "DGKC",
+      "fiscal_year": 2026,
+      "basis": "CONSOLIDATED",
+      "verified_for_override": false,
+      "source_pdf": "DGKC_AnnualReport_FY2026.pdf",
+      "source_note": "Note 34 (p.297) & Note 50 — Clause VII Shariah Disclosures (pp.319-320)",
+      "conventional_interest_bearing_debt_pkr": 11553084000,
+      "islamic_financing_excluded_pkr": 38001073000,
+      "conventional_non_compliant_income_pkr": 4599963000,
+      "audit_summary": "Conservative proxy preserved: Audited Note 50 (p.320) reports PKR 4.600B non-Shariah income (dominated by PKR 3.987B MCB Bank dividend + PKR 0.529B mutual fund gains + PKR 0.083B conventional bank deposits), which equals 4.97% of Net Revenue + Other Income (PKR 92.567B — razor-thin 0.03 pp margin, <4.2% on gross turnover). Debt is verified compliant (PKR 38.001B Islamic out of PKR 49.554B total borrowings -> 5.42% conventional debt/assets)."
+    },
+    {
+      "ticker": "HUBC",
+      "fiscal_year": 2026,
+      "basis": "CONSOLIDATED",
+      "verified_for_override": false,
+      "source_pdf": "HUBC_AnnualReport_FY2026.pdf",
+      "source_note": "Note 8 (p.298) & Note 47 — Clause VII Shariah Disclosures (p.372)",
+      "conventional_interest_bearing_debt_pkr": 71933515000,
+      "islamic_financing_excluded_pkr": 623633000,
+      "conventional_non_compliant_income_pkr": 5763908000,
+      "audit_summary": "Conservative proxy preserved: Audited Note 47 (p.372) reports PKR 4.042B conventional other income (PKR 3.011B bank/TDR interest + PKR 1.031B mutual fund gains) plus PKR 1.722B conventional delayed-payment revenue = PKR 5.764B (5.15%-7.34% of Net Revenue + Other Income PKR 78.510B; drops to 4.65% only if equity-accounted Shariah associate profits of PKR 45.316B are included in the PSX/Meezan denominator)."
+    },
+    {
+      "ticker": "NML",
+      "fiscal_year": 2026,
+      "basis": "CONSOLIDATED",
+      "verified_for_override": false,
+      "source_pdf": "NML_AnnualReport_FY2026.pdf",
+      "source_note": "Note 38 (p.235) & Note 56 — Mandatory Shariah Disclosures (pp.259-260)",
+      "conventional_non_compliant_income_pkr": 11370433000,
+      "conventional_non_compliant_income_ex_bargain_pkr": 5437788000,
+      "audit_summary": "Conservative proxy preserved: Audited Note 56 (p.260) lists PKR 11.370B gross non-Shariah income (5.03% of Net Revenue + Other Income PKR 226.247B), including PKR 5.933B one-off non-cash IFRS 3 bargain-purchase gains on Pakgen/associates alongside PKR 3.428B MCB Bank/Adamjee dividends and PKR 1.634B disposal gains. Excluding non-cash bargain-purchase gains lowers non-compliant income to PKR 5.438B (2.40% < 5.0%)."
+    },
+    {
+      "ticker": "OGDC",
+      "fiscal_year": 2026,
+      "basis": "CONSOLIDATED",
+      "verified_for_override": false,
+      "source_pdf": "OGDC_AnnualReport_FY2026.pdf",
+      "source_note": "Note 30 (p.186) & Note 46 — Clause VII Shariah Disclosures (pp.197-198)",
+      "conventional_non_compliant_income_pkr": 33121948000,
+      "audit_summary": "Conservative proxy preserved: Audited Note 46 (pp.197-198) confirms PKR 17.212B lease finance income is Shariah-compliant, but non-Shariah income totals PKR 33.122B (PKR 19.253B bank/investment interest + PKR 8.613B TFC modification unwinding + PKR 3.211B FVTPL gains + PKR 1.157B employee-loan unwind + PKR 0.803B liquidated damages + PKR 0.086B dividend) = 6.58% of Net Sales + Other Income (PKR 503.576B; 4.87% ex-TFC unwind, lower on pre-royalty gross sales)."
+    }
+  ]
+}

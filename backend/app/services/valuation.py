@@ -90,17 +90,22 @@ def compute_wacc(
     debt_weight: float,
     tax_rate: float,
     sector_code: str = "",
+    sovereign_floor: Optional[float] = None,
 ) -> Optional[float]:
-    """WACC = ke * (E/V) + kd * (1 - t) * (D/V); returns None for Commercial Banks."""
+    """WACC = ke * (E/V) + kd * (1 - t) * (D/V), optionally floored at sovereign benchmark; None for Banks."""
     if sector_code in BANK_SECTOR_CODES:
         return None
     if kd is None:
-        return ke * equity_weight
-    total_weight = equity_weight + debt_weight
-    if abs(total_weight - 1.0) > 0.01 and total_weight > 0:
-        equity_weight = equity_weight / total_weight
-        debt_weight = debt_weight / total_weight
-    return ke * equity_weight + kd * (1.0 - tax_rate) * debt_weight
+        raw_wacc = ke * equity_weight
+    else:
+        total_weight = equity_weight + debt_weight
+        if abs(total_weight - 1.0) > 0.01 and total_weight > 0:
+            equity_weight = equity_weight / total_weight
+            debt_weight = debt_weight / total_weight
+        raw_wacc = ke * equity_weight + kd * (1.0 - tax_rate) * debt_weight
+    if sovereign_floor is not None:
+        return max(raw_wacc, sovereign_floor)
+    return raw_wacc
 
 
 def default_wacc_from_settings(
@@ -302,15 +307,17 @@ def get_verified_company_history_with_meta(
             "scale_anomaly_blocked": scale_anomaly_blocked,
         }
 
-    # Select basis whose latest complete (BS + PL) VERIFIED fiscal year is highest (tie-break: CONSOLIDATED)
-    basis_scores: List[Tuple[int, int, int, str]] = []
+    # Select basis whose latest complete (BS + PL) VERIFIED fiscal year is highest;
+    # per IFRS equity valuation standards, prefer CONSOLIDATED once it covers >= 3 complete years up to latest FY.
+    basis_scores: List[Tuple[int, int, int, int, str]] = []
     for bas, yr_types in stmt_types_by_basis_yr.items():
         complete_yrs = [
             y for y, sts in yr_types.items()
             if "BS" in sts and "PL" in sts
         ]
         if complete_yrs:
-            basis_scores.append((max(complete_yrs), len(complete_yrs), 1 if bas == "CONSOLIDATED" else 0, bas))
+            is_auth_cons = 1 if (bas == "CONSOLIDATED" and len(complete_yrs) >= 3) else 0
+            basis_scores.append((max(complete_yrs), is_auth_cons, len(complete_yrs), 1 if bas == "CONSOLIDATED" else 0, bas))
 
     if not basis_scores:
         return None, {}, {
@@ -324,7 +331,7 @@ def get_verified_company_history_with_meta(
         }
 
     basis_scores.sort(reverse=True)
-    preferred_basis = basis_scores[0][3]
+    preferred_basis = basis_scores[0][4]
     latest_verified_fy = basis_scores[0][0]
     hist = by_basis[preferred_basis]
 
@@ -385,6 +392,45 @@ def compute_effective_tax_rate(facts: Dict[str, float]) -> Tuple[float, str, Dic
         t_eff = min(0.55, max(0.05, total_tax / pblt))
         return round(t_eff, 6), "VERIFIED_ICAP_EFFECTIVE", meta
     return STATUTORY_TAX_FALLBACK, "STATUTORY_FALLBACK", meta
+
+
+def compute_normalized_effective_tax_rate(
+    hist: Dict[int, Dict[str, float]],
+    latest_yr: Optional[int],
+    latest_facts: Dict[str, float],
+) -> Tuple[float, str, Dict[str, Any]]:
+    """
+    Compute perpetual valuation effective tax rate with multi-year one-off credit guard:
+    - Uses single-year ICAP effective tax rate when consistent with recent 3-5 year history
+      (preserving structural tax exemptions such as IPPs / IT export final-tax regimes).
+    - If latest single-year effective tax drops sharply (< 15%) due to a one-off prior-year
+      tax credit/reversal while the trailing 3-5 year verified median is >= 25%, normalizes
+      to the multi-year median so perpetual NOPAT is not distorted.
+    """
+    t_latest, src_latest, meta = compute_effective_tax_rate(latest_facts)
+    meta = dict(meta)
+    meta["latest_year_effective_tax_rate"] = t_latest
+    meta["normalized_from_multiyear_median"] = False
+
+    if not hist or latest_yr is None or src_latest != "VERIFIED_ICAP_EFFECTIVE":
+        return t_latest, src_latest, meta
+
+    prior_rates: List[float] = []
+    for yr in sorted(hist.keys()):
+        if latest_yr - 4 <= yr < latest_yr:
+            r_y, s_y, _ = compute_effective_tax_rate(hist[yr])
+            if s_y == "VERIFIED_ICAP_EFFECTIVE":
+                prior_rates.append(r_y)
+
+    if len(prior_rates) >= 2:
+        med_prior = statistics.median(prior_rates)
+        meta["trailing_prior_tax_median"] = round(med_prior, 6)
+        if t_latest < 0.15 and med_prior >= 0.25:
+            norm_t = round(min(0.55, max(0.05, med_prior)), 6)
+            meta["normalized_from_multiyear_median"] = True
+            return norm_t, "VERIFIED_ICAP_EFFECTIVE", meta
+
+    return t_latest, src_latest, meta
 
 
 def _derive_debt(facts: Dict[str, float]) -> float:
@@ -490,11 +536,29 @@ def compute_unlevered_fcff(
         add_back = (fin_paid * (1.0 - eff_tax)) if finance_cost_in_cfo else 0.0
         fcff_cfo = cfo + add_back - capex
 
-    primary_fcff = fcff_nopat if fcff_nopat is not None else fcff_cfo
+    # Guard against balance-sheet Delta_NWC reclassification distortions on high-growth cash generators:
+    # Only engage when audited Cash Flow Statement fcff_cfo is strictly positive and Delta_NWC alone
+    # depresses fcff_nopat below 40% of verified fcff_cfo (never fabricates cash flow for cash-burners).
+    fcff_source = "NOPAT_FCFF"
+    if (
+        fcff_nopat is not None
+        and fcff_cfo is not None
+        and fcff_cfo > 0
+        and delta_nwc > 0
+        and ebit is not None
+        and ebit > 0
+        and fcff_nopat < 0.40 * fcff_cfo
+    ):
+        pre_nwc_fcff = ebit * (1.0 - eff_tax) + da - capex
+        primary_fcff = min(fcff_cfo, pre_nwc_fcff) if pre_nwc_fcff > 0 else fcff_cfo
+        fcff_source = "CFO_VERIFIED_NWC_GUARD"
+    else:
+        primary_fcff = fcff_nopat if fcff_nopat is not None else fcff_cfo
     return {
         "status": "VALID" if primary_fcff is not None else "INVALID",
         "reason": None if primary_fcff is not None else "MISSING_FCFF_INPUTS",
         "da_scale_anomaly": False,
+        "fcff_source": fcff_source,
         "fcff_pkr": primary_fcff,
         "fcff_nopat_pkr": fcff_nopat,
         "fcff_cfo_pkr": fcff_cfo,
@@ -731,19 +795,41 @@ def compute_fcff_dcf(
             pv_stage1 += pv
             projected.append({"year": t, "growth": round(g_t, 4), "fcff_pkr": round(fcff_t, 2), "pv_pkr": round(pv, 2)})
 
-    if fcff_t <= 0:
-        return {
-            "status": "INVALID",
-            "reason": "NON_POSITIVE_TERMINAL_FCFF",
-            "intrinsic_value_pkr": None,
-            "unadjusted_fair_value": None,
-            "circular_debt_haircut_per_share": 0.0,
-            "adjusted_fair_value": None,
-            "circular_debt_haircut_pkr": 0.0,
-            "cyclical_normalization": cyclical_anchors if use_cyclical else None,
-        }
-
-    tv = (fcff_t * (1.0 + tg)) / (wacc - tg)
+    if use_cyclical:
+        assert cyclical_anchors is not None
+        m_med = float(cyclical_anchors["median_ebit_margin"])
+        c_med = float(cyclical_anchors["median_capex_ratio"])
+        d_med = float(cyclical_anchors["median_da_ratio"])
+        t_eff_c = float(cyclical_anchors.get("eff_tax", STATUTORY_TAX_FALLBACK))
+        # Sustaining Terminal Value Invariant: a perpetual going concern cannot have negative steady-state
+        # operating margin (m_med <= 0) nor rely on D&A permanently exceeding CapEx (PPE liquidation).
+        c_term = max(c_med, d_med)
+        fcff_term_base = rev_t * (m_med * (1.0 - t_eff_c) + d_med - c_term)
+        if m_med <= 0 or fcff_term_base <= 0:
+            return {
+                "status": "INVALID",
+                "reason": "NON_POSITIVE_TERMINAL_FCFF",
+                "intrinsic_value_pkr": None,
+                "unadjusted_fair_value": None,
+                "circular_debt_haircut_per_share": 0.0,
+                "adjusted_fair_value": None,
+                "circular_debt_haircut_pkr": 0.0,
+                "cyclical_normalization": cyclical_anchors,
+            }
+        tv = (fcff_term_base * (1.0 + tg)) / (wacc - tg)
+    else:
+        if fcff_t <= 0:
+            return {
+                "status": "INVALID",
+                "reason": "NON_POSITIVE_TERMINAL_FCFF",
+                "intrinsic_value_pkr": None,
+                "unadjusted_fair_value": None,
+                "circular_debt_haircut_per_share": 0.0,
+                "adjusted_fair_value": None,
+                "circular_debt_haircut_pkr": 0.0,
+                "cyclical_normalization": None,
+            }
+        tv = (fcff_t * (1.0 + tg)) / (wacc - tg)
     pv_tv = tv / ((1.0 + wacc) ** 5)
     ev = pv_stage1 + pv_tv
 
@@ -1153,10 +1239,15 @@ def compute_trailing_dps(
     company_id: int,
     current_price: Optional[float],
     as_of_year: Optional[int] = None,
+    eps_pkr: Optional[float] = None,
 ) -> Dict[str, Any]:
     """
-    Compute split/bonus-adjusted trailing ordinary cash DPS and enforce DDM guard:
-      Disable DDM if trailing dividend yield < 0.5% or dividends paid in < 2 of last 3 years.
+    Compute split/bonus-adjusted trailing ordinary cash DPS and enforce CFA/Damodaran DDM suitability gate:
+      1. Non-meaningful dividend: trailing_dps <= 0, trailing_yield < 0.5%, or paid in < 2 of last 3 years
+         -> reason = 'NON_MEANINGFUL_DIVIDEND'.
+      2. Unsuitable low-payout reinvestor: trailing_yield < 2.0% OR payout_ratio (DPS / EPS) < 30%
+         -> reason = 'UNSUITABLE_LOW_PAYOUT_REINVESTOR' (retains >70% of earnings; an 8%-capped DDM under
+         high nominal Pakistan Ke systematically ignores reinvested earnings value).
     """
     actions = (
         db.query(CorporateAction)
@@ -1169,6 +1260,7 @@ def compute_trailing_dps(
         return {
             "trailing_dps": 0.0,
             "trailing_yield": 0.0,
+            "payout_ratio": None,
             "years_paid_in_last_3": 0,
             "is_meaningful": False,
             "reason": "NON_MEANINGFUL_DIVIDEND",
@@ -1214,13 +1306,34 @@ def compute_trailing_dps(
         trailing_dps = 0.0
 
     trailing_yield = (trailing_dps / current_price) if (current_price and current_price > 0 and trailing_dps > 0) else 0.0
-    is_meaningful = (trailing_dps > 0 and trailing_yield >= 0.005 and years_paid >= 2)
+    payout_ratio = (trailing_dps / eps_pkr) if (eps_pkr is not None and eps_pkr > 0 and trailing_dps > 0) else None
+
+    basic_div = (trailing_dps > 0 and trailing_yield >= 0.005 and years_paid >= 2)
+    if not basic_div:
+        is_meaningful = False
+        reason: Optional[str] = "NON_MEANINGFUL_DIVIDEND"
+        suitability_note = "Insufficient dividend history (<2 of last 3 years) or negligible trailing cash yield (<0.5%)."
+    elif trailing_yield < 0.020 or (payout_ratio is not None and payout_ratio < 0.30):
+        is_meaningful = False
+        reason = "UNSUITABLE_LOW_PAYOUT_REINVESTOR"
+        pay_txt = f"{payout_ratio * 100:.1f}% payout" if payout_ratio is not None else "low payout"
+        suitability_note = (
+            f"DDM excluded ({pay_txt}, {trailing_yield * 100:.2f}% yield): below CFA DDM suitability floor "
+            "(>=30% payout & >=2.0% yield). Reinvesting >70% of earnings makes an 8%-capped DDM under ~22-24% Ke economically unsuitable."
+        )
+    else:
+        is_meaningful = True
+        reason = None
+        suitability_note = "Meets CFA DDM suitability criteria (>=2/3 years paid, >=2.0% yield, >=30% payout)."
+
     return {
         "trailing_dps": round(trailing_dps, 4),
         "trailing_yield": round(trailing_yield, 5),
+        "payout_ratio": round(payout_ratio, 4) if payout_ratio is not None else None,
         "years_paid_in_last_3": years_paid,
         "is_meaningful": is_meaningful,
-        "reason": None if is_meaningful else "NON_MEANINGFUL_DIVIDEND",
+        "reason": reason,
+        "suitability_note": suitability_note,
         "annual_history": {str(k): round(v, 4) for k, v in sorted(by_yr_div.items())},
     }
 
@@ -1269,6 +1382,88 @@ def get_sector_model_weights(
         {"DCF_FCFF": 0.50, "RELATIVE_MULTIPLES": 0.35, "DDM_TWO_STAGE": 0.15},
         [],
     )
+
+
+def classify_divergence_cause(
+    sector_code: str,
+    div_details: Optional[Dict[str, Any]],
+    ke: float,
+    wacc: Optional[float],
+    circular_debt_haircut_ps: float = 0.0,
+    cyclical_anchors: Optional[Dict[str, Any]] = None,
+    excluded_models: Optional[Dict[str, str]] = None,
+    net_cash_to_mcap: Optional[float] = None,
+) -> Optional[Dict[str, str]]:
+    """Produce a transparent, data-backed economic explanation whenever active valuation models diverge >50%."""
+    if not div_details:
+        return None
+    hm = str(div_details.get("high_model", ""))
+    lm = str(div_details.get("low_model", ""))
+    hv = float(div_details.get("high_value_pkr", 0.0))
+    lv = float(div_details.get("low_value_pkr", 0.0))
+    ratio = float(div_details.get("max_min_ratio", 0.0))
+    excl = excluded_models or {}
+
+    if sector_code in BANK_SECTOR_CODES:
+        return {
+            "category": "BANK_ROE_REINVESTMENT_VS_DIVIDEND_DISCOUNT",
+            "explanation": (
+                f"{hm} (PKR {hv:.2f}) exceeds {lm} (PKR {lv:.2f}, {ratio:.2f}x): bank ROE (~33%+) substantially exceeds "
+                f"Pakistan Ke ({ke*100:.1f}%), so Justified P/B & Residual Income capitalize retained equity compounding "
+                "while DDM discounts only distributed cash dividends."
+            ),
+        }
+    if sector_code == "REFINERY" and hm == "DCF_FCFF" and net_cash_to_mcap is not None and net_cash_to_mcap > 0.70:
+        return {
+            "category": "REFINERY_NET_CASH_VS_RESTRICTED_RESERVE_MULTIPLES",
+            "explanation": (
+                f"DCF_FCFF (PKR {hv:.2f}) far exceeds RELATIVE_MULTIPLES (PKR {lv:.2f}, {ratio:.2f}x): balance-sheet "
+                "cash/short-term investments exceed 70% of market cap, whereas PSX refinery peers trade at depressed P/E (~2x) "
+                "and P/B (~0.5x) due to Petroleum Policy special-reserve dividend restrictions and volatile GRMs."
+            ),
+        }
+    if sector_code in CIRCULAR_DEBT_SECTORS and circular_debt_haircut_ps > 0:
+        return {
+            "category": "CIRCULAR_DEBT_AND_SOVEREIGN_WACC_DISCOUNT",
+            "explanation": (
+                f"{hm} (PKR {hv:.2f}) exceeds {lm} (PKR {lv:.2f}, {ratio:.2f}x): DSO-benchmarked circular-debt receivables "
+                f"haircut (-PKR {circular_debt_haircut_ps:.2f}/sh) and high nominal Ke/WACC ({(wacc or ke)*100:.1f}%) weigh on "
+                "intrinsic cash-flow models relative to spot sector multiples."
+            ),
+        }
+    if "DCF_FCFF" in excl and lm == "DDM_TWO_STAGE":
+        return {
+            "category": "NEGATIVE_FCFF_GROWTH_VS_HIGH_KE_DDM",
+            "explanation": (
+                f"DCF_FCFF is excluded ({excl['DCF_FCFF']}); remaining RELATIVE_MULTIPLES (PKR {hv:.2f}) prices growth/earnings "
+                f"while DDM_TWO_STAGE (PKR {lv:.2f}, {ratio:.2f}x) heavily discounts dividends under Pakistan Ke ({ke*100:.1f}%)."
+            ),
+        }
+    if lm == "DDM_TWO_STAGE":
+        return {
+            "category": "HIGH_PAKISTAN_KE_DEPRESSES_DDM_VS_MULTIPLES",
+            "explanation": (
+                f"{hm} (PKR {hv:.2f}) exceeds DDM_TWO_STAGE (PKR {lv:.2f}, {ratio:.2f}x): elevated Pakistan nominal Ke "
+                f"({ke*100:.1f}%) with 8%-capped Stage-1 dividend growth discounts cash payouts below peer earnings multiples."
+            ),
+        }
+    if cyclical_anchors and hm in ("DCF_FCFF", "RELATIVE_MULTIPLES") and lm in ("DCF_FCFF", "RELATIVE_MULTIPLES"):
+        m0 = cyclical_anchors.get("current_ebit_margin", 0.0) * 100.0
+        mm = cyclical_anchors.get("median_ebit_margin", 0.0) * 100.0
+        return {
+            "category": "CYCLICAL_MARGIN_FADE_VS_SPOT_MULTIPLES",
+            "explanation": (
+                f"{hm} (PKR {hv:.2f}) diverges from {lm} (PKR {lv:.2f}, {ratio:.2f}x): 8-year cyclical DCF fades EBIT margin "
+                f"from {m0:.1f}% toward {mm:.1f}% median under {(wacc or ke)*100:.1f}% WACC, while Relative Multiples capitalize spot TTM earnings/book."
+            ),
+        }
+    return {
+        "category": "DISCOUNTED_CASH_FLOW_VS_MARKET_MULTIPLES",
+        "explanation": (
+            f"{hm} (PKR {hv:.2f}) diverges from {lm} (PKR {lv:.2f}, {ratio:.2f}x): market multiples reflect higher growth/recovery "
+            f"expectations than fundamental cash flows discounted at {(wacc or ke)*100:.1f}% nominal cost of capital."
+        ),
+    }
 
 
 def blend_composite_models(
@@ -1456,12 +1651,17 @@ def run_valuation_pipeline(tickers: Optional[List[str]] = None) -> Dict[str, Any
                 .filter(
                     FundamentalMetric.company_id == comp.id,
                     FundamentalMetric.category == "FORENSIC",
+                    FundamentalMetric.basis == basis,
+                    FundamentalMetric.fiscal_year == latest_yr,
                 )
                 .all()
+                if (basis and latest_yr)
+                else []
             )
-            f_map = {r.metric_code: r.value for r in forensic_rows}
+            f_map = {r.metric_code: r.value for r in forensic_rows if r.is_applicable}
 
-            div_info = compute_trailing_dps(db, comp.id, price, as_of_year=latest_yr)
+            eps_for_div = (pat / shares) if (pat is not None and pat > 0 and shares and shares > 0) else None
+            div_info = compute_trailing_dps(db, comp.id, price, as_of_year=latest_yr, eps_pkr=eps_for_div)
 
             company_snapshots[comp.ticker] = {
                 "company": comp,
@@ -1582,7 +1782,7 @@ def run_valuation_pipeline(tickers: Optional[List[str]] = None) -> Dict[str, Any
                 beta_note = "Fallback beta=1.0 (insufficient 60d return history)"
             ke = compute_ke(rf, erp, float(beta_adj), crp)
 
-            eff_tax, tax_rate_source, tax_meta = compute_effective_tax_rate(facts)
+            eff_tax, tax_rate_source, tax_meta = compute_normalized_effective_tax_rate(hist, snap["latest_yr"], facts)
             debt_curr = _derive_debt(facts)
             debt_prev = _derive_debt(snap["prev_facts"]) if snap["prev_facts"] else debt_curr
             avg_debt = (debt_curr + debt_prev) / 2.0
@@ -1592,15 +1792,41 @@ def run_valuation_pipeline(tickers: Optional[List[str]] = None) -> Dict[str, Any
             # Corporate pre-tax borrowing cost in Pakistan cannot sit below sovereign risk-free rate (SBP/PIB floor)
             kd = min(0.26, max(rf, kd_raw)) if kd_raw is not None else None
 
+            wacc_sovereign_floor = rf + 0.01  # Domestic corporate WACC cannot sit below sovereign PIB yield + 100bps
+            wacc_floor_applied = False
+            raw_wacc_pre_floor: Optional[float] = None
             if is_bank:
                 wacc = None
             elif kd is None or debt_curr <= 0:
-                wacc = ke
+                raw_wacc_pre_floor = ke
+                wacc = max(ke, wacc_sovereign_floor)
+                wacc_floor_applied = bool(wacc > ke + 1e-6)
             else:
                 ev_denom = (mcap or 0.0) + debt_curr
                 eq_w = (mcap / ev_denom) if ev_denom > 0 else 1.0
                 debt_w = 1.0 - eq_w
-                wacc = compute_wacc(ke, kd, eq_w, debt_w, eff_tax, sector_code=sec.code)
+                raw_wacc_pre_floor = compute_wacc(ke, kd, eq_w, debt_w, eff_tax, sector_code=sec.code)
+                wacc = compute_wacc(ke, kd, eq_w, debt_w, eff_tax, sector_code=sec.code, sovereign_floor=wacc_sovereign_floor)
+                wacc_floor_applied = bool(raw_wacc_pre_floor is not None and wacc is not None and wacc > raw_wacc_pre_floor + 1e-6)
+
+            macro_provenance = {
+                "risk_free_rate": rf,
+                "observation_date": macro.get("observation_date"),
+                "effective_date": macro.get("effective_date"),
+                "as_of_date": macro.get("as_of_date"),
+                "sbp_policy_rate": macro.get("sbp_policy_rate", settings.SBP_POLICY_RATE),
+                "sbp_policy_effective_date": macro.get("sbp_policy_effective_date"),
+                "source": macro.get("source"),
+                "source_url": macro.get("source_url"),
+                "erp": erp,
+                "crp": crp,
+                "erp_crp_source": macro.get("erp_crp_source"),
+                "wacc_sovereign_floor": round(wacc_sovereign_floor, 5) if not is_bank else None,
+                "wacc_sovereign_floor_spread_bps": macro.get("wacc_sovereign_floor_spread_bps", 100),
+                "wacc_sovereign_floor_applied": wacc_floor_applied,
+                "raw_wacc_pre_floor": round(raw_wacc_pre_floor, 5) if raw_wacc_pre_floor is not None else None,
+                "wacc_sovereign_floor_rationale": macro.get("wacc_sovereign_floor_rationale"),
+            }
 
             # Data Completeness Score (among VERIFIED statements)
             key_fields = ("turnover_net" if not is_bank else "total_bank_income", "profit_after_tax", "total_assets", "total_equity", "net_cash_cfo")
@@ -1764,8 +1990,8 @@ def run_valuation_pipeline(tickers: Optional[List[str]] = None) -> Dict[str, Any
             sensitivity_grid = None
 
             for sc_name, sc in scenarios_cfg.items():
-                sc_ke = max(0.08, ke + sc["ke_d"])
-                sc_wacc = max(0.08, wacc + sc["wacc_d"]) if wacc is not None else None
+                sc_ke = max(rf, ke + sc["ke_d"])
+                sc_wacc = max(rf, wacc + sc["wacc_d"]) if wacc is not None else None
                 sc_g1 = max(-0.06, min(0.16, hist_rev_growth + sc["g_d"]))
 
                 sc_cd_info = (
@@ -1879,14 +2105,33 @@ def run_valuation_pipeline(tickers: Optional[List[str]] = None) -> Dict[str, Any
                     else:
                         sc_models["DDM_TWO_STAGE"] = {
                             "status": "INVALID",
-                            "reason": "NON_MEANINGFUL_DIVIDEND",
+                            "reason": div_info.get("reason") or "NON_MEANINGFUL_DIVIDEND",
+                            "suitability_note": div_info.get("suitability_note"),
                             "intrinsic_value_pkr": None,
                             "trailing_dps": div_info["trailing_dps"],
                             "trailing_yield": div_info["trailing_yield"],
+                            "payout_ratio": div_info.get("payout_ratio"),
                             "years_paid_in_last_3": div_info["years_paid_in_last_3"],
                         }
 
                 blend = blend_composite_models(sc_models, base_weights)
+                if blend.get("valuation_divergence_warning") and isinstance(blend.get("divergence_details"), dict):
+                    nc_ratio = ((cash_total - debt_curr_bs) / mcap) if (mcap and mcap > 0) else None
+                    diag = classify_divergence_cause(
+                        sector_code=sec.code,
+                        div_details=blend["divergence_details"],
+                        ke=sc_ke,
+                        wacc=sc_wacc,
+                        circular_debt_haircut_ps=float(
+                            (sc_cd_info or {}).get("haircut_per_share") or blend.get("circular_debt_haircut_per_share") or 0.0
+                        ),
+                        cyclical_anchors=cyclical_anchors,
+                        excluded_models=blend.get("excluded_models"),
+                        net_cash_to_mcap=nc_ratio,
+                    )
+                    if diag:
+                        blend["divergence_details"]["category"] = diag["category"]
+                        blend["divergence_details"]["explanation"] = diag["explanation"]
                 scenario_blends[sc_name] = blend
                 if sc_name == "BASE":
                     base_model_outputs = sc_models
@@ -1929,25 +2174,32 @@ def run_valuation_pipeline(tickers: Optional[List[str]] = None) -> Dict[str, Any
                     cash_total, debt_curr_bs, minority, shares,
                 )
             )
+            active_model_count = len(base_blend["normalized_weights"])
             val_confidence = (
                 "LOW"
-                if (base_iv is None or base_blend["valuation_divergence_warning"] or gate_meta.get("valuation_data_warning") or dq_score < 0.60)
-                else ("MODERATE" if len(base_blend["normalized_weights"]) < 2 else "HIGH")
+                if (
+                    base_iv is None
+                    or active_model_count < 2
+                    or base_blend["valuation_divergence_warning"]
+                    or gate_meta.get("valuation_data_warning")
+                    or dq_score < 0.60
+                )
+                else ("MODERATE" if active_model_count == 2 and dq_score < 0.80 else "HIGH")
             )
 
-            # Classification honoring Margin of Safety >= 25%, data warnings, and divergence
+            # Classification honoring Margin of Safety >= 25%, multi-model convergence, & data quality
+            f_score = snap["forensic"].get("piotroski_f_score")
+            m_score = snap["forensic"].get("beneish_m_score")
             if base_iv is None or base_iv <= 0:
                 classification = "Insufficient Verified Data"
             else:
                 mos_base = (base_iv - price) / base_iv
                 spread = ((bull_iv - bear_iv) / base_iv) if (bull_iv and bear_iv) else 0.0
-                f_score = snap["forensic"].get("piotroski_f_score")
-                m_score = snap["forensic"].get("beneish_m_score")
                 uncertainty_flag = (
                     dq_score < 0.55
+                    or active_model_count < 2
                     or spread > 1.35
                     or base_blend["valuation_divergence_warning"]
-                    or (m_score is not None and m_score > -1.78)
                     or (f_score is not None and f_score <= 2)
                 )
                 if uncertainty_flag:
@@ -1962,8 +2214,8 @@ def run_valuation_pipeline(tickers: Optional[List[str]] = None) -> Dict[str, Any
             # Persist COMPOSITE for BEAR, BASE, BULL
             for sc_name, blend in scenario_blends.items():
                 sc_cfg = scenarios_cfg[sc_name]
-                sc_wacc = max(0.08, wacc + sc_cfg["wacc_d"]) if wacc is not None else None
-                sc_ke = max(0.08, ke + sc_cfg["ke_d"])
+                sc_wacc = max(rf, wacc + sc_cfg["wacc_d"]) if wacc is not None else None
+                sc_ke = max(rf, ke + sc_cfg["ke_d"])
                 sc_iv = blend["fair_value"]
                 is_app = sc_iv is not None and sc_iv > 0
                 upside = ((sc_iv - price) / price) if (is_app and price > 0) else 0.0
@@ -2020,9 +2272,19 @@ def run_valuation_pipeline(tickers: Optional[List[str]] = None) -> Dict[str, Any
                     "erp": erp,
                     "crp": crp,
                     "kd": round(kd, 5) if kd is not None else None,
+                    "wacc_sovereign_floor": round(wacc_sovereign_floor, 5) if not is_bank else None,
+                    "wacc_sovereign_floor_applied": wacc_floor_applied,
+                    "raw_wacc_pre_floor": round(raw_wacc_pre_floor, 5) if raw_wacc_pre_floor is not None else None,
+                    "macro_provenance": macro_provenance if sc_name == "BASE" else None,
                     "effective_tax_rate": round(eff_tax, 4),
                     "tax_rate_source": tax_rate_source,
                     "tax_meta": tax_meta,
+                    "scale_anomalies_blocked": len(gate_meta.get("scale_anomaly_blocked") or []),
+                    "verified_statement_types_latest": gate_meta.get("verified_statement_types_latest", []),
+                    "latest_beneish_m_score": round(float(m_score), 4) if m_score is not None else None,
+                    "latest_piotroski_f_score": int(f_score) if f_score is not None else None,
+                    "latest_sloan_accrual_ratio": round(float(snap["forensic"]["sloan_accrual_ratio"]), 4) if snap["forensic"].get("sloan_accrual_ratio") is not None else None,
+                    "latest_altman_z_prime": round(float(snap["forensic"]["altman_z_prime"]), 4) if snap["forensic"].get("altman_z_prime") is not None else None,
                     "da_scale_anomaly": da_anomaly,
                     "base_fcff_pkr": round(base_fcff, 2) if base_fcff is not None else None,
                     "fcff_breakdown": latest_fcff_info if sc_name == "BASE" else None,

@@ -87,13 +87,34 @@ def _derive_ebit(facts: Dict[str, float]) -> Optional[float]:
     """
     Strict Core Operating Profit (EBIT) excluding Other Income and Share of Associates/JVs:
     1) Explicit `operating_profit_ebit` when consistent with Gross Profit (<= GP * 1.005),
-    2) Else `Gross Profit - Core Operating Expenses (Distribution + Admin + Other OpEx)`,
-    3) Else `PBIT - max(Other Income, 0) - Share of Associates/JVs`.
+    2) Else `Gross Profit - Core Operating Expenses (Distribution + Admin + Other OpEx)` when full OpEx exists,
+    3) Else `explicit_ebit - max(Other Income, 0) - Share of Associates/JVs` (strips embedded non-operating income),
+    4) Else `PBIT - max(Other Income, 0) - Share of Associates/JVs`.
     """
     gp = _get(facts, "gross_profit")
+    if gp is None:
+        rev = _get(facts, "turnover_net", "turnover_gross")
+        cos = _get(facts, "cost_of_sales")
+        if rev is not None and cos is not None:
+            gp = rev - abs(cos) if cos > 0 else rev + cos
+
     explicit_ebit = _get(facts, "operating_profit_ebit")
-    if explicit_ebit is not None and (gp is None or explicit_ebit <= gp * 1.005):
+    ebit_exceeds_gp = (
+        explicit_ebit is not None
+        and gp is not None
+        and ((gp >= 0 and explicit_ebit > gp * 1.005) or (gp < 0 and explicit_ebit > gp))
+    )
+    if explicit_ebit is not None and not ebit_exceeds_gp:
         return explicit_ebit
+
+    other_inc = _get(facts, "other_operating_income") or 0.0
+    assoc = _get(facts, "share_of_profit_associates") or 0.0
+
+    # If explicit EBIT exceeded Gross Profit because Other Income / Associates are embedded, strip them first
+    if explicit_ebit is not None and ebit_exceeds_gp and (other_inc > 0 or assoc != 0):
+        stripped = explicit_ebit - max(other_inc, 0.0) - assoc
+        if gp is None or stripped <= (gp * 1.005 if gp >= 0 else gp + abs(gp) * 0.005):
+            return stripped
 
     if gp is not None:
         opex_keys = ("distribution_cost", "admin_expenses", "other_operating_expenses", "operating_expenses")
@@ -103,10 +124,8 @@ def _derive_ebit(facts: Dict[str, float]) -> Optional[float]:
 
     pbit = _derive_pbit_incl_other(facts)
     if pbit is not None:
-        other_inc = _get(facts, "other_operating_income") or 0.0
-        assoc = _get(facts, "share_of_profit_associates") or 0.0
         core_derived = pbit - max(other_inc, 0.0) - assoc
-        if gp is not None and explicit_ebit is None:
+        if gp is not None and (explicit_ebit is None or ebit_exceeds_gp):
             return core_derived
         return explicit_ebit if explicit_ebit is not None else core_derived
     return explicit_ebit
@@ -174,7 +193,7 @@ def compute_company_year_metrics(
     hist = history_by_year or {}
     results: List[MetricResult] = []
 
-    rev = _get(facts_t, "turnover_net", "turnover_gross")
+    rev = _get(facts_t, "turnover_net", "total_bank_income", "turnover_gross")
     cos = _get(facts_t, "cost_of_sales")
     gp = _get(facts_t, "gross_profit")
     if gp is None and rev is not None and cos is not None:
@@ -259,7 +278,7 @@ def compute_company_year_metrics(
         add("gross_margin", "Gross Profit Margin", "PROFITABILITY", v, "RATIO", "Gross Profit / Net Revenue", {"gross_profit": gp, "turnover_net": rev}, True, r)
         v, r = _safe_div(ebit, rev)
         om_warn = r
-        if om_warn is None and ebit is not None and gp is not None and ebit > gp * 1.005:
+        if om_warn is None and ebit is not None and gp is not None and ((gp >= 0 and ebit > gp * 1.005) or (gp < 0 and ebit > gp)):
             om_warn = "WARNING: Derived EBIT exceeds Gross Profit — verify non-operating income separation"
         add("operating_margin", "Operating Margin (Core EBIT)", "PROFITABILITY", v, "RATIO", "Core Operating Profit (EBIT, excl. Other Income & Associates) / Net Revenue", {"ebit": ebit, "turnover_net": rev, "gross_profit": gp}, True, om_warn)
         pbit_incl = _derive_pbit_incl_other(facts_t)
@@ -425,7 +444,7 @@ def compute_company_year_metrics(
     # ------------------------------------------------------------------
     # 5. GROWTH & TRENDS (Strict Zero/Negative Base Check)
     # ------------------------------------------------------------------
-    prev_rev = _get(prev, "turnover_net", "turnover_gross")
+    prev_rev = _get(prev, "turnover_net", "total_bank_income", "turnover_gross")
     prev_gp = _get(prev, "gross_profit")
     prev_ebit = _derive_ebit(prev) if prev else None
     prev_pat = _get(prev, "profit_attributable_owners", "profit_after_tax")
@@ -448,7 +467,7 @@ def compute_company_year_metrics(
     # 3Y and 5Y CAGR
     for horizon in (3, 5):
         base_facts = hist.get(fiscal_year - horizon, {})
-        base_rev = _get(base_facts, "turnover_net", "turnover_gross")
+        base_rev = _get(base_facts, "turnover_net", "total_bank_income", "turnover_gross")
         base_pat = _get(base_facts, "profit_attributable_owners", "profit_after_tax")
         base_eps = _get(base_facts, "eps_basic")
 
@@ -970,12 +989,163 @@ def evaluate_kmi30_compliance(
     )
 
 
+_VERIFIED_SHARIAH_DISCLOSURES_CACHE: Optional[Dict[Tuple[str, int], Dict[str, Any]]] = None
+
+
+def load_verified_shariah_disclosures(
+    path: Optional[Path] = None,
+) -> Dict[Tuple[str, int], Dict[str, Any]]:
+    """Load audited SECP S.R.O. 1278(I)/2024 Fourth Schedule Shariah note disclosures keyed by (ticker, fiscal_year)."""
+    global _VERIFIED_SHARIAH_DISCLOSURES_CACHE
+    if path is None and _VERIFIED_SHARIAH_DISCLOSURES_CACHE is not None:
+        return _VERIFIED_SHARIAH_DISCLOSURES_CACHE
+    target = path or (Path(__file__).resolve().parents[3] / "data" / "raw" / "metadata" / "verified_shariah_disclosures.json")
+    out: Dict[Tuple[str, int], Dict[str, Any]] = {}
+    if target.exists():
+        try:
+            payload = json.loads(target.read_text(encoding="utf-8"))
+            for row in payload.get("disclosures", []):
+                t = str(row.get("ticker") or "").upper()
+                fy = int(row.get("fiscal_year") or 0)
+                if t and fy:
+                    out[(t, fy)] = row
+        except Exception:
+            pass
+    if path is None:
+        _VERIFIED_SHARIAH_DISCLOSURES_CACHE = out
+    return out
+
+
+def classify_shariah_provenance(
+    ticker: str,
+    core_business_compliant: bool,
+    debt_to_assets: Optional[float],
+    debt_screen_passed: Optional[bool],
+    non_compliant_investments_ratio: Optional[float],
+    investments_screen_passed: Optional[bool],
+    non_compliant_income_ratio: Optional[float],
+    income_screen_passed: Optional[bool],
+    illiquid_to_assets_ratio: Optional[float],
+    illiquid_screen_passed: Optional[bool],
+    price_to_nlaps_passed: Optional[bool],
+    fiscal_year: Optional[int] = None,
+) -> Dict[str, Any]:
+    """
+    Distinguish verified face-of-statement / audited SECP Fourth Schedule Shariah screens
+    from conservative upper-bound proxies lacking footnote-level Islamic vs. conventional splits.
+    Never fabricates compliance: conservative flags remain preserved unless unambiguously verified.
+    """
+    is_islamic_bank = ticker.upper() in ISLAMIC_BANK_TICKERS
+    if is_islamic_bank:
+        return {
+            "compliance_classification": "VERIFIED_ISLAMIC_BANK",
+            "screen_data_basis": {
+                "core_business": "VERIFIED_DISCLOSURE",
+                "debt_to_assets": "ISLAMIC_BANK_EXEMPT",
+                "non_compliant_investments": "ISLAMIC_BANK_EXEMPT",
+                "non_compliant_income": "ISLAMIC_BANK_EXEMPT",
+                "illiquid_assets": "ISLAMIC_BANK_EXEMPT",
+                "price_vs_nlaps": "ISLAMIC_BANK_EXEMPT",
+            },
+            "failed_verified_screens": [],
+            "failed_proxy_screens": [],
+            "provenance_note": "Full-fledged Islamic commercial bank supervised by an SBP-approved Shariah Board; industrial debt/illiquid ratio screens are not applicable.",
+        }
+
+    note_disc = (
+        load_verified_shariah_disclosures().get((ticker.upper(), int(fiscal_year)))
+        if fiscal_year is not None
+        else None
+    )
+    has_verified_override = bool(note_disc and note_disc.get("verified_for_override") is True)
+
+    screen_basis = {
+        "core_business": "VERIFIED_DISCLOSURE",
+        "debt_to_assets": (
+            "VERIFIED_FOURTH_SCHEDULE_NOTE"
+            if (has_verified_override and note_disc.get("conventional_interest_bearing_debt_pkr") is not None)
+            else ("VERIFIED_ZERO" if (debt_to_assets is not None and debt_to_assets <= 1e-9) else "PROXY_UPPER_BOUND")
+        ),
+        "non_compliant_investments": "VERIFIED_ZERO" if (non_compliant_investments_ratio is not None and non_compliant_investments_ratio <= 1e-9) else "PROXY_UPPER_BOUND",
+        "non_compliant_income": (
+            "VERIFIED_FOURTH_SCHEDULE_NOTE"
+            if (has_verified_override and note_disc.get("conventional_non_compliant_income_pkr") is not None)
+            else ("VERIFIED_ZERO" if (non_compliant_income_ratio is not None and non_compliant_income_ratio <= 1e-9) else "PROXY_UPPER_BOUND")
+        ),
+        "illiquid_assets": "VERIFIED_DISCLOSURE",
+        "price_vs_nlaps": "VERIFIED_DISCLOSURE",
+    }
+
+    failed_verified: List[str] = []
+    if core_business_compliant is False:
+        failed_verified.append("core_business")
+    if illiquid_screen_passed is False:
+        failed_verified.append("illiquid_assets")
+    if price_to_nlaps_passed is False:
+        failed_verified.append("price_vs_nlaps")
+
+    failed_proxy: List[str] = []
+    if debt_screen_passed is False:
+        failed_proxy.append("debt_to_assets")
+    if investments_screen_passed is False:
+        failed_proxy.append("non_compliant_investments")
+    if income_screen_passed is False:
+        failed_proxy.append("non_compliant_income")
+
+    if not failed_verified and not failed_proxy:
+        if has_verified_override and note_disc is not None:
+            cls = "VERIFIED_NOTE_PASS"
+            note = (
+                f"Independently verified PASS via {note_disc.get('source_pdf')} ({note_disc.get('source_note')}): "
+                f"{note_disc.get('audit_summary')}"
+            )
+        else:
+            cls = "PASS_CONSERVATIVE_PROXY"
+            note = (
+                "Passes all 6 KMI-30 criteria even under worst-case conservative face-of-statement upper-bound proxies "
+                "(total borrowings, total short-term investments, and total other operating income)."
+            )
+    elif failed_verified:
+        cls = "FAIL_VERIFIED_SCREEN"
+        ver_str = ", ".join(failed_verified)
+        px_str = f" (plus proxy screen(s): {', '.join(failed_proxy)})" if failed_proxy else ""
+        note = (
+            f"Fails audited face-of-statement screen(s): {ver_str}{px_str}. "
+            "For gas utilities (SNGP/SSGC), circular-debt current receivables depress the illiquid-asset ratio below 25%; "
+            "verify current PSX/Meezan semi-annual KMI-30 recomposition certificate before relying on compliance."
+        )
+    else:
+        cls = "PROXY_FLAGGED_FOOTNOTE_REQUIRED"
+        px_str = ", ".join(failed_proxy)
+        if note_disc and note_disc.get("audit_summary"):
+            note = (
+                f"Audited Fourth Schedule review ({note_disc.get('source_pdf')}, {note_disc.get('source_note')}): "
+                f"{note_disc.get('audit_summary')}"
+            )
+        else:
+            note = (
+                f"Passes all verified face-of-statement screens, but conservative upper-bound proxy exceeds threshold on: {px_str}. "
+                "Aggregate borrowings and other operating income include Shariah-compliant Islamic financing (Murabaha/Musharakah/Sukuk), "
+                "halal associate dividends, scrap sales, and FX gains; footnote-level Islamic/conventional split is required for definitive automated ruling."
+            )
+
+    return {
+        "compliance_classification": cls,
+        "screen_data_basis": screen_basis,
+        "failed_verified_screens": failed_verified,
+        "failed_proxy_screens": failed_proxy,
+        "provenance_note": note,
+    }
+
+
 def evaluate_from_facts(
     ticker: str,
     sector_code: str,
     facts: Dict[str, float],
     shares_outstanding: Optional[float],
     market_price: Optional[float],
+    fiscal_year: Optional[int] = None,
+    basis: Optional[str] = None,
 ) -> Optional[ShariahEvaluation]:
     ta = facts.get("total_assets")
     if not ta or ta <= 0:
@@ -985,8 +1155,8 @@ def evaluate_from_facts(
     if tl is None:
         tl = max(0.0, ta - te)
 
-    rev = facts.get("turnover_gross") or facts.get("turnover_net") or facts.get("total_bank_income") or 0.0
-    if rev <= 0:
+    base_rev = facts.get("turnover_gross") or facts.get("turnover_net") or facts.get("total_bank_income") or 0.0
+    if base_rev <= 0:
         return None
 
     debt = (
@@ -995,22 +1165,43 @@ def evaluate_from_facts(
         + abs(facts.get("current_portion_lt_debt", 0.0))
         + abs(facts.get("lease_liabilities", 0.0))
     )
-    # Conservative proxy for non-compliant investments: short-term + long-term investments when disclosed
+    # Conservative upper-bound proxy for non-compliant investments: short-term investments without footnote split
     nc_inv = abs(facts.get("short_term_investments", 0.0))
-    # Proxy for non-compliant income: other operating income (bank profit / interest income where not separately broken out)
+    # Conservative upper-bound proxy for non-compliant income: other operating income without footnote split
     nc_inc = max(0.0, facts.get("other_operating_income", 0.0))
+    # Official KMI-30/Meezan methodology defines Total Revenue = Net Turnover + Other Income (when gross turnover omitted)
+    rev = base_rev if facts.get("turnover_gross") else (base_rev + nc_inc)
 
-    # Illiquid assets = Non-Current Assets (or PPE + Intangibles + ROU + Long-Term Investments) + Inventory + Stores
-    nca = max(
+    # Apply audited SECP S.R.O. 1278(I)/2024 Fourth Schedule Note splits ONLY where verified_for_override=True
+    if fiscal_year is not None:
+        note_disc = load_verified_shariah_disclosures().get((ticker.upper(), int(fiscal_year)))
+        if (
+            note_disc
+            and note_disc.get("verified_for_override") is True
+            and (basis is None or str(note_disc.get("basis", "")).upper() == str(basis).upper())
+        ):
+            if note_disc.get("conventional_interest_bearing_debt_pkr") is not None:
+                debt = float(note_disc["conventional_interest_bearing_debt_pkr"])
+            if note_disc.get("conventional_non_compliant_income_pkr") is not None:
+                nc_inc = float(note_disc["conventional_non_compliant_income_pkr"])
+
+    # Illiquid assets = Non-Current Assets + Inventory + Stores & Spares.
+    # Use exact IFRS Balance Sheet identity (Total Assets - Current Assets) alongside component sum
+    # so E&P / multi-subtotal statements (e.g. OGDC Development & Production + LT Associates) are never under-counted.
+    nca_components = max(
         abs(facts.get("non_current_assets", 0.0)),
         abs(facts.get("ppe", 0.0))
         + abs(facts.get("intangibles", 0.0))
         + abs(facts.get("rou_assets", 0.0))
         + abs(facts.get("long_term_investments", 0.0)),
     )
-    illiquid = nca + abs(facts.get("inventory", 0.0)) + abs(facts.get("stores_spares", 0.0))
-    if illiquid == 0.0 and "current_assets" in facts:
-        illiquid = max(0.0, ta - abs(facts["current_assets"]))
+    nca_bs_identity = (
+        max(0.0, ta - abs(facts["current_assets"]))
+        if ("current_assets" in facts and facts["current_assets"] is not None)
+        else 0.0
+    )
+    nca = max(nca_components, nca_bs_identity)
+    illiquid = min(ta, nca + abs(facts.get("inventory", 0.0)) + abs(facts.get("stores_spares", 0.0)))
 
     return evaluate_kmi30_compliance(
         ticker=ticker,
@@ -1081,10 +1272,11 @@ def _build_facts_by_year_and_basis(
         .order_by(FinancialStatement.fiscal_year.asc())
         .all()
     )
-    status_rank = {"VERIFIED": 3, "REVIEW_REQUIRED": 2, "REJECTED": 1}
+    status_rank = {"VERIFIED": 3, "REVIEW_REQUIRED": 2, "REJECTED": 0}
     stmts.sort(
         key=lambda s: (
             s.fiscal_year,
+            0 if s.statement_type in ("BS", "PL") else 1,
             -status_rank.get((s.validation_status or "").upper(), 0),
         )
     )
@@ -1102,8 +1294,13 @@ def _build_facts_by_year_and_basis(
             }
         )
     )
+    ref_scale_by_basis_yr: Dict[Tuple[str, int], float] = {}
     for st in stmts:
-        st_rank = status_rank.get((st.validation_status or "").upper(), 0)
+        st_status = (st.validation_status or "").upper()
+        # Hard Accounting Gate: NEVER compute ratios or Shariah screens from REJECTED statements
+        if st_status == "REJECTED":
+            continue
+        st_rank = status_rank.get(st_status, 0)
         items = (
             db.query(FinancialLineItem)
             .filter(FinancialLineItem.statement_id == st.id)
@@ -1111,6 +1308,15 @@ def _build_facts_by_year_and_basis(
         )
         if not _passes_scale_sanity(st, items, mcap):
             continue
+        st_scale = float(st.reporting_scale or 1000.0)
+        if st.statement_type in ("BS", "PL"):
+            if (st.basis, st.fiscal_year) not in ref_scale_by_basis_yr or st_status == "VERIFIED":
+                ref_scale_by_basis_yr[(st.basis, st.fiscal_year)] = st_scale
+        elif st.statement_type == "CF":
+            ref_sc = ref_scale_by_basis_yr.get((st.basis, st.fiscal_year))
+            # Block CF statements whose scale clashes with BS/PL scale (e.g. 1e6 vs 1e3)
+            if ref_sc is not None and abs(st_scale - ref_sc) > 1e-3:
+                continue
         bucket = by_basis[st.basis][st.fiscal_year]
         bucket["sources"].add(st.source_file_name)
         if bucket["period_end"] is None or st.period_end_date > bucket["period_end"]:
@@ -1120,13 +1326,13 @@ def _build_facts_by_year_and_basis(
             bucket["publication_date"] = pub_dt
         if st.statement_type not in bucket["statement_statuses"] or st_rank > status_rank.get(bucket["statement_statuses"][st.statement_type], 0):
             bucket["statement_statuses"][st.statement_type] = st.validation_status
-            bucket["reporting_scales"][st.statement_type] = float(st.reporting_scale or 1000.0)
+            bucket["reporting_scales"][st.statement_type] = st_scale
         for li in items:
             code = li.concept_code
             val = float(li.normalized_value_pkr)
             if code == "turnover_net" and val <= 0:
                 continue
-            if code == "depreciation_amortisation" and 0 < abs(val) < 500_000 and (st.reporting_scale or 1000.0) >= 1000.0:
+            if code == "depreciation_amortisation" and 0 < abs(val) < 500_000 and st_scale >= 1000.0:
                 continue
             prev_rk = bucket["best_rank"].get(code, 0)
             if code not in bucket["facts"] or st_rank > prev_rk or (st_rank == prev_rk and not li.is_comparative):
@@ -1137,9 +1343,11 @@ def _build_facts_by_year_and_basis(
                     "source_sha256": st.source_doc_sha256,
                     "page_number": li.page_number,
                     "raw_label": li.raw_label,
+                    "raw_value_text": getattr(li, "raw_value_text", None),
                     "reported_value": li.reported_value,
-                    "reporting_scale": float(st.reporting_scale or 1000.0),
+                    "reporting_scale": st_scale,
                     "validation_status": st.validation_status,
+                    "value_origin": getattr(li, "value_origin", "REPORTED"),
                     "extraction_method": st.extraction_method,
                     "bbox": json.loads(li.bbox_json) if getattr(li, "bbox_json", None) else None,
                 }
@@ -1158,14 +1366,28 @@ def _build_facts_by_year_and_basis(
 
 
 def _pick_preferred_basis(by_basis: Dict[str, Dict[int, Dict[str, Any]]]) -> Optional[str]:
-    """Select basis covering key statements best; prefer CONSOLIDATED unless severely sparse vs UNCONSOLIDATED."""
+    """
+    Select accounting basis identically to Valuation Engine:
+    Prioritize the basis with the highest latest VERIFIED complete (BS + PL) fiscal year;
+    tie-break in favor of CONSOLIDATED when it covers >= 3 complete years up to latest FY.
+    """
     if not by_basis:
         return None
-    if "CONSOLIDATED" in by_basis and "UNCONSOLIDATED" in by_basis:
-        cons_yrs = sum(1 for y in by_basis["CONSOLIDATED"].values() if len(y["facts"]) >= 6)
-        unc_yrs = sum(1 for y in by_basis["UNCONSOLIDATED"].values() if len(y["facts"]) >= 6)
-        return "CONSOLIDATED" if cons_yrs >= max(1, unc_yrs - 1) else "UNCONSOLIDATED"
-    return "CONSOLIDATED" if "CONSOLIDATED" in by_basis else next(iter(by_basis.keys()))
+    scores: List[Tuple[int, int, int, int, str]] = []
+    for bas, yr_map in by_basis.items():
+        verified_complete = [
+            yr for yr, y in yr_map.items()
+            if y["statement_statuses"].get("BS") == "VERIFIED" and y["statement_statuses"].get("PL") == "VERIFIED"
+        ]
+        fallback_complete = [yr for yr, y in yr_map.items() if len(y["facts"]) >= 6]
+        yrs = verified_complete or fallback_complete
+        if yrs:
+            is_auth_cons = 1 if (bas == "CONSOLIDATED" and len(yrs) >= 3) else 0
+            scores.append((max(yrs), is_auth_cons, len(yrs), 1 if bas == "CONSOLIDATED" else 0, bas))
+    if not scores:
+        return "CONSOLIDATED" if "CONSOLIDATED" in by_basis else next(iter(by_basis.keys()))
+    scores.sort(reverse=True)
+    return scores[0][4]
 
 
 def run_fundamentals_persistence(tickers: Optional[List[str]] = None) -> Dict[str, Any]:
@@ -1343,6 +1565,8 @@ def run_fundamentals_persistence(tickers: Optional[List[str]] = None) -> Dict[st
                             facts=sh_facts,
                             shares_outstanding=company.shares_outstanding,
                             market_price=company.latest_price_pkr,
+                            fiscal_year=yr,
+                            basis=pref_basis,
                         )
                         if sh_eval is None:
                             alt_basis = "UNCONSOLIDATED" if pref_basis == "CONSOLIDATED" else "CONSOLIDATED"
@@ -1354,6 +1578,8 @@ def run_fundamentals_persistence(tickers: Optional[List[str]] = None) -> Dict[st
                                     facts=alt_yr_entry["facts"],
                                     shares_outstanding=company.shares_outstanding,
                                     market_price=company.latest_price_pkr,
+                                    fiscal_year=yr,
+                                    basis=alt_basis,
                                 )
                         if sh_eval is not None:
                             as_of = year_map[yr]["period_end"] or dt.date(yr, 6, 30)

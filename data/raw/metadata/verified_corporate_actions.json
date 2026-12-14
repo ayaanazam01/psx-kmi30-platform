@@ -1,0 +1,63 @@
+{
+  "schema_version": "1.0.0",
+  "verified_at_utc": "2026-12-14T00:00:00Z",
+  "verification_policy": "Independently verified against PSX official corporate-action notices and audited company Annual Reports. Raw close_price_pkr in market_observations is strictly preserved; only adjusted_close_pkr and CorporateAction metadata are reconciled.",
+  "actions": [
+    {
+      "ticker": "LUCK",
+      "action_type": "SPLIT",
+      "ex_date": "2025-04-21",
+      "record_date": "2025-04-25",
+      "announcement_date": "2025-02-21",
+      "effective_resumption_date": "2025-04-28",
+      "split_ratio": 5.0,
+      "bonus_percentage": null,
+      "face_value_change": "PKR 10.00 -> PKR 2.00",
+      "shares_impact": "293,000,000 -> 1,465,000,000 (5-for-1 subdivision)",
+      "official_source": "PSX Notice (Board 2025-02-20, EoGM 2025-03-18, Suspension 2025-04-21..25) & LUCK_AnnualReport_FY2025.pdf p.143-144",
+      "vendor_quirk_audit": "Yahoo Finance (.KA) prematurely applied 5:1 divisor on 2025-04-10 (11 days before PSX suspension) plus a 3-day glitch pocket on 2025-02-26..28, while leaving <=2025-04-09 unadjusted. Backward 5.0x repair restores continuous post-split series without altering raw closes."
+    },
+    {
+      "ticker": "MARI",
+      "action_type": "BONUS_ISSUE",
+      "ex_date": "2024-09-16",
+      "record_date": "2024-09-18",
+      "announcement_date": "2024-08-08",
+      "effective_resumption_date": "2024-09-16",
+      "split_ratio": 9.0,
+      "bonus_percentage": 800.0,
+      "face_value_change": "PKR 10.00 unchanged (8 bonus shares per 1 held)",
+      "shares_impact": "133,402,500 -> 1,200,622,500 (9:1 share multiplier)",
+      "official_source": "PSX Notice (Ex-Date 2024-09-16, Book Closure 2024-09-18..24, AGM 2024-09-24, Credit 2024-09-27) & MARI_AnnualReport_FY2025.pdf p.22",
+      "vendor_quirk_audit": "Yahoo Finance (.KA) mislabeled 800% bonus as SPLIT and applied 9:1 drop on 2024-09-05 (11 days before official 2024-09-16 ex-date) while leaving <=2024-09-04 unadjusted. Backward 9.0x repair reconciles exact 9:1 economic factor while preserving raw closes."
+    },
+    {
+      "ticker": "SYS",
+      "action_type": "SPLIT",
+      "ex_date": "2025-05-29",
+      "record_date": "2025-05-31",
+      "announcement_date": "2025-04-16",
+      "effective_resumption_date": "2025-06-02",
+      "split_ratio": 5.0,
+      "bonus_percentage": null,
+      "face_value_change": "PKR 10.00 -> PKR 2.00",
+      "shares_impact": "5-for-1 subdivision (~293M -> ~1.53B ordinary shares)",
+      "official_source": "PSX Notice (Suspension 2025-05-29..30, Book Closure 2025-05-31, Resumption 2025-06-02) & SYS_AnnualReport_FY2025.pdf p.20, p.137",
+      "vendor_quirk_audit": "Yahoo Finance (.KA) contained a 3-day 5:1 glitch pocket on 2025-04-09..11 and split the official 5:1 adjustment into two vendor steps (2.0x on 2025-05-19 and 2.5x on 2025-05-27; exact product 2.0 * 2.5 = 5.0x). Backward repair restores exact 5.0x continuity while preserving raw closes."
+    },
+    {
+      "ticker": "SYS",
+      "action_type": "BONUS_ISSUE",
+      "ex_date": "2022-03-31",
+      "record_date": "2022-04-04",
+      "announcement_date": "2022-02-28",
+      "effective_resumption_date": "2022-03-31",
+      "split_ratio": 2.0,
+      "bonus_percentage": 100.0,
+      "face_value_change": "PKR 10.00 unchanged (100% bonus issue)",
+      "shares_impact": "2:1 share multiplier",
+      "official_source": "PSX Official Bonus Notice (FY2021 100% Bonus Issue, ex-date 2022-03-31) & yfinance/.KA corroborated",
+      "vendor_quirk_audit": "Cleanly adjusted in upstream adjusted-close series."
+    }
+  ]
+}

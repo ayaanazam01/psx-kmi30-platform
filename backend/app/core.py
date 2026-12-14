@@ -2,13 +2,18 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import shutil
+import tempfile
+import time
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Dict, List, Literal, Optional
+from typing import Any, Dict, List, Literal, Optional, Tuple
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
+from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy import (
@@ -18,14 +23,18 @@ from sqlalchemy import (
     DateTime,
     Float,
     ForeignKey,
+    Index,
     Integer,
     String,
     Text,
     create_engine,
     event,
+    inspect,
 )
 from sqlalchemy.engine import Engine
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session, declarative_base, relationship, sessionmaker
+from sqlalchemy.pool import NullPool
 
 # Single centralized project-root resolution (C:\FYP2)
 ROOT_DIR = Path(__file__).resolve().parents[2]
@@ -38,15 +47,18 @@ ROOT_DIR = Path(__file__).resolve().parents[2]
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
 
-    ENVIRONMENT: str = "development"
-    DEBUG: bool = True
+    ENVIRONMENT: str = os.environ.get("VERCEL_ENV") or ("production" if os.environ.get("VERCEL") else "development")
+    DEBUG: bool = False if (os.environ.get("VERCEL") or os.environ.get("VERCEL_ENV") in ("production", "preview")) else True
     APP_NAME: str = "PSX KMI-30 Fundamental Intelligence Platform"
     API_V1_STR: str = "/api/v1"
 
-    # Database
+    # Database (SQLite default for local dev/tests; PostgreSQL required in production unless break-glass enabled)
     DATABASE_URL: str = "sqlite:///./data/psx_kmi30.db"
+    DATABASE_URL_POOLED: Optional[str] = None
+    DATABASE_URL_DIRECT: Optional[str] = None
+    ALLOW_LEGACY_SQLITE_PRODUCTION: bool = False
 
-    # CORS
+    # CORS (strictly scoped to local dev and psx-kmi30 Vercel deployments; no wildcard *.vercel.app)
     BACKEND_CORS_ORIGINS: List[str] = [
         "http://localhost:5173",
         "http://127.0.0.1:5173",
@@ -55,7 +67,12 @@ class Settings(BaseSettings):
         "https://psx-kmi30.vercel.app",
         "https://psx-kmi30-api.vercel.app",
     ]
-    BACKEND_CORS_ORIGIN_REGEX: Optional[str] = r"https://.*\.vercel\.app"
+    BACKEND_CORS_ORIGIN_REGEX: Optional[str] = r"^https://psx-kmi30(?:-[a-z0-9-]+)?\.vercel\.app$"
+
+    # Serverless-safe sliding-window API rate limits (per client IP per 60s window)
+    RATE_LIMIT_ENABLED: bool = True
+    RATE_LIMIT_GET_PER_MINUTE: int = 120
+    RATE_LIMIT_POST_PER_MINUTE: int = 30
 
     # Paths
     DATA_RAW_DIR: str = "./data/raw"
@@ -81,53 +98,222 @@ settings = Settings()
 
 
 # ---------------------------------------------------------------------------
-# Database Engine, Vercel Cold-Start SQLite Handling & Schema Helpers
+# Database Engine, Dual SQLite/PostgreSQL Compatibility & Serverless Pooling
 # ---------------------------------------------------------------------------
 
-_db_url = settings.DATABASE_URL
+def is_postgres_url(url: str) -> bool:
+    u = (url or "").strip().lower()
+    return u.startswith(("postgres://", "postgresql://", "postgresql+"))
 
-if _db_url.startswith("sqlite:///./"):
-    _rel_path = _db_url.replace("sqlite:///./", "", 1)
-    _src_db = ROOT_DIR / _rel_path
-    if os.environ.get("VERCEL"):
-        _tmp_db = Path("/tmp") / _src_db.name
-        if _src_db.exists() and (
-            not _tmp_db.exists() or _tmp_db.stat().st_size != _src_db.stat().st_size
-        ):
-            shutil.copy2(_src_db, _tmp_db)
-        _db_url = f"sqlite:///{_tmp_db.as_posix()}"
-    else:
-        _db_url = f"sqlite:///{_src_db.as_posix()}"
 
-connect_args = {}
-if _db_url.startswith("sqlite"):
-    connect_args = {"check_same_thread": False}
+def is_pooled_postgres_url(url: str) -> bool:
+    u = (url or "").strip().lower()
+    return (
+        "-pooler." in u
+        or "pooler.supabase.com" in u
+        or "pooled.db.prisma.io" in u
+        or ":6543/" in u
+        or "pgbouncer=true" in u
+    )
 
-engine = create_engine(_db_url, connect_args=connect_args)
 
-if _db_url.startswith("sqlite"):
-    @event.listens_for(Engine, "connect")
-    def set_sqlite_pragma(dbapi_connection, connection_record):
-        cursor = dbapi_connection.cursor()
-        try:
-            cursor.execute("PRAGMA journal_mode=WAL")
-        except Exception:
-            pass
-        try:
-            cursor.execute("PRAGMA foreign_keys=ON")
-            cursor.execute("PRAGMA synchronous=NORMAL")
-        except Exception:
-            pass
-        cursor.close()
+def mask_database_url(url: str) -> str:
+    """Return a log-safe masked database URL (never leaks credentials, host secrets, or query tokens)."""
+    raw = (url or "").strip()
+    if not raw:
+        return "unconfigured"
+    if raw.startswith("sqlite"):
+        return "sqlite:///***"
+    try:
+        sp = urlsplit(raw)
+        host = sp.hostname or "postgres"
+        port = f":{sp.port}" if sp.port else ""
+        db_name = sp.path.lstrip("/") or "db"
+        return f"{sp.scheme}://***@{host}{port}/{db_name}"
+    except Exception:
+        return raw.split("://")[0] + "://***"
+
+
+def normalize_database_url(raw_url: str, *, enforce_tls: bool = True) -> str:
+    """
+    Normalize standard Neon/Supabase/Vercel/Render PostgreSQL URLs to SQLAlchemy psycopg v3 format
+    (`postgresql+psycopg://...`) and enforce TLS (`sslmode=require`) on remote hosts.
+    """
+    url = (raw_url or "").strip()
+    if not url:
+        return url
+    if url.startswith("postgres://"):
+        url = "postgresql+psycopg://" + url[len("postgres://"):]
+    elif url.startswith("postgresql://"):
+        url = "postgresql+psycopg://" + url[len("postgresql://"):]
+    elif url.startswith("postgresql+psycopg2://"):
+        url = "postgresql+psycopg://" + url[len("postgresql+psycopg2://"):]
+
+    if is_postgres_url(url) and enforce_tls:
+        sp = urlsplit(url)
+        host = (sp.hostname or "").lower()
+        is_local = host in ("localhost", "127.0.0.1", "::1", "")
+        q = dict(parse_qsl(sp.query, keep_blank_values=True))
+        if not is_local and "sslmode" not in {k.lower() for k in q}:
+            q["sslmode"] = "require"
+            url = urlunsplit((sp.scheme, sp.netloc, sp.path, urlencode(q), sp.fragment))
+    return url
+
+
+def get_direct_database_url() -> str:
+    """Resolve direct (non-pooled) database URL for Alembic migrations and bulk worker loads."""
+    for env_key in ("DATABASE_URL_DIRECT", "DATABASE_URL_UNPOOLED", "POSTGRES_URL_NON_POOLING", "POSTGRES_URL", "DATABASE_URL"):
+        val = (os.environ.get(env_key) or "").strip()
+        if val:
+            return normalize_database_url(val)
+    if settings.DATABASE_URL_DIRECT:
+        return normalize_database_url(settings.DATABASE_URL_DIRECT)
+    return normalize_database_url(settings.DATABASE_URL)
+
+
+def resolve_runtime_database_config() -> Tuple[str, str, str, Optional[str]]:
+    """
+    Resolve runtime DB URL, backend type ('postgresql'|'sqlite'|'unconfigured'),
+    pool mode, and any production misconfiguration reason.
+
+    Strictly prevents accidental silent fallback to bundled SQLite in production
+    unless ALLOW_LEGACY_SQLITE_PRODUCTION=1 is explicitly opted in for break-glass rollback.
+    """
+    is_prod_runtime = bool(os.environ.get("VERCEL")) or settings.ENVIRONMENT.lower() in ("production", "preview", "staging")
+    allow_legacy_sqlite = (
+        settings.ALLOW_LEGACY_SQLITE_PRODUCTION
+        or os.environ.get("ALLOW_LEGACY_SQLITE_PRODUCTION", "").strip().lower() in ("1", "true", "yes")
+    )
+
+    candidate = ""
+    source_is_pooled = False
+    for env_key in ("DATABASE_URL_POOLED", "POSTGRES_URL", "DATABASE_URL"):
+        val = (os.environ.get(env_key) or "").strip()
+        if val:
+            candidate = val
+            source_is_pooled = (env_key == "DATABASE_URL_POOLED") or is_pooled_postgres_url(val)
+            break
+    if not candidate:
+        candidate = (settings.DATABASE_URL_POOLED or settings.DATABASE_URL or "").strip()
+        source_is_pooled = bool(settings.DATABASE_URL_POOLED) or is_pooled_postgres_url(candidate)
+
+    if is_postgres_url(candidate):
+        norm_url = normalize_database_url(candidate)
+        if os.environ.get("VERCEL") or source_is_pooled:
+            return norm_url, "postgresql", "nullpool_serverless", None
+        return norm_url, "postgresql", "queuepool", None
+
+    # SQLite path
+    if is_prod_runtime and not allow_legacy_sqlite:
+        return (
+            "sqlite:///:memory:",
+            "unconfigured",
+            "disabled",
+            "Production PostgreSQL DATABASE_URL is not configured; silent fallback to bundled SQLite is disabled.",
+        )
+
+    db_url = candidate or "sqlite:///./data/psx_kmi30.db"
+    if db_url.startswith("sqlite:///./"):
+        rel_path = db_url.replace("sqlite:///./", "", 1)
+        src_db = ROOT_DIR / rel_path
+        if os.environ.get("VERCEL"):
+            tmp_dir = Path("/tmp") if Path("/tmp").exists() else Path(tempfile.gettempdir())
+            tmp_db = tmp_dir / src_db.name
+            needs_copy = (
+                not tmp_db.exists()
+                or (src_db.exists() and (tmp_db.stat().st_size != src_db.stat().st_size or int(tmp_db.stat().st_mtime) != int(src_db.stat().st_mtime)))
+            )
+            if src_db.exists() and needs_copy:
+                for sidecar in (Path(f"{tmp_db}-wal"), Path(f"{tmp_db}-shm")):
+                    if sidecar.exists():
+                        try:
+                            sidecar.unlink()
+                        except OSError:
+                            pass
+                shutil.copy2(src_db, tmp_db)
+            db_url = f"sqlite:///{tmp_db.as_posix()}"
+        else:
+            db_url = f"sqlite:///{src_db.as_posix()}"
+    return db_url, "sqlite", "sqlite_wal", None
+
+
+def build_sqlalchemy_engine(db_url: str, backend_kind: str, pool_mode: str) -> Engine:
+    if backend_kind == "postgresql":
+        connect_args: Dict[str, Any] = {"connect_timeout": 10}
+        if pool_mode == "nullpool_serverless" or is_pooled_postgres_url(db_url):
+            # Required for Neon PgBouncer / Supabase Supavisor transaction pooling with psycopg v3
+            connect_args["prepare_threshold"] = None
+            return create_engine(
+                db_url,
+                connect_args=connect_args,
+                poolclass=NullPool,
+                pool_pre_ping=True,
+            )
+        return create_engine(
+            db_url,
+            connect_args=connect_args,
+            pool_size=3,
+            max_overflow=5,
+            pool_pre_ping=True,
+            pool_recycle=300,
+        )
+
+    return create_engine(db_url, connect_args={"check_same_thread": False})
+
+
+_db_url, DB_BACKEND, DB_POOL_MODE, DB_MISCONFIGURED_REASON = resolve_runtime_database_config()
+engine = build_sqlalchemy_engine(_db_url, DB_BACKEND, DB_POOL_MODE)
+
+
+@event.listens_for(Engine, "connect")
+def set_sqlite_pragma(dbapi_connection, connection_record):
+    # Apply SQLite pragmas strictly to SQLite connections (dialect-safe for PostgreSQL)
+    mod_name = type(dbapi_connection).__module__.lower()
+    if "sqlite" not in mod_name:
+        return
+    cursor = dbapi_connection.cursor()
+    try:
+        cursor.execute("PRAGMA journal_mode=WAL")
+    except Exception:
+        pass
+    try:
+        cursor.execute("PRAGMA foreign_keys=ON")
+        cursor.execute("PRAGMA synchronous=NORMAL")
+    except Exception:
+        pass
+    cursor.close()
+
 
 SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
 Base = declarative_base()
 
 
 def get_db():
+    if DB_MISCONFIGURED_REASON:
+        raise HTTPException(
+            status_code=503,
+            detail={
+                "error": "DATABASE_UNCONFIGURED",
+                "message": DB_MISCONFIGURED_REASON,
+                "db_backend": DB_BACKEND,
+            },
+        )
     db = SessionLocal()
     try:
         yield db
+    except SQLAlchemyError:
+        try:
+            db.rollback()
+        except Exception:
+            pass
+        raise HTTPException(
+            status_code=503,
+            detail={
+                "error": "DATABASE_UNAVAILABLE",
+                "message": "Database connection or query failed. Check /api/v1/health.",
+                "db_backend": DB_BACKEND,
+            },
+        )
     finally:
         db.close()
 
@@ -151,30 +337,57 @@ OFFICIAL_PSX_SECTORS = [
 ]
 
 
-def ensure_phase7_schema() -> None:
-    """Idempotently add Phase 7 quarterly/point-in-time columns and backfill publication_date."""
-    with engine.begin() as conn:
-        cols = {row[1] for row in conn.exec_driver_sql("PRAGMA table_info(financial_statements)").fetchall()}
-        if not cols:
-            return
-        if "is_cumulative_ytd" not in cols:
+def ensure_phase7_schema(target_engine: Optional[Engine] = None) -> None:
+    """
+    Dialect-safe idempotent schema synchronization for both SQLite and PostgreSQL.
+    Creates any missing ORM tables (statement_audit_log, pipeline_artifacts, pipeline_runs, pipeline_locks),
+    ensures Phase 7/8/11 columns exist, backfills publication_date, and enforces composite indexes.
+    """
+    eng = target_engine or engine
+    Base.metadata.create_all(bind=eng)
+    dialect = eng.dialect.name.lower()
+
+    with eng.begin() as conn:
+        insp = inspect(conn)
+        tables = set(insp.get_table_names())
+        if "financial_statements" in tables:
+            cols = {c["name"] for c in insp.get_columns("financial_statements")}
+            if "is_cumulative_ytd" not in cols:
+                col_def = "BOOLEAN NOT NULL DEFAULT FALSE" if dialect == "postgresql" else "INTEGER NOT NULL DEFAULT 0"
+                conn.exec_driver_sql(f"ALTER TABLE financial_statements ADD COLUMN is_cumulative_ytd {col_def}")
+            if "publication_date" not in cols:
+                conn.exec_driver_sql("ALTER TABLE financial_statements ADD COLUMN publication_date DATE")
             conn.exec_driver_sql(
-                "ALTER TABLE financial_statements ADD COLUMN is_cumulative_ytd INTEGER NOT NULL DEFAULT 0"
+                "UPDATE financial_statements SET publication_date = filing_date WHERE publication_date IS NULL"
             )
-        if "publication_date" not in cols:
-            conn.exec_driver_sql(
-                "ALTER TABLE financial_statements ADD COLUMN publication_date DATE"
-            )
-        conn.exec_driver_sql(
-            "UPDATE financial_statements SET publication_date = filing_date WHERE publication_date IS NULL"
-        )
+
+        if "financial_line_items" in tables:
+            li_cols = {c["name"] for c in insp.get_columns("financial_line_items")}
+            if "value_origin" not in li_cols:
+                conn.exec_driver_sql(
+                    "ALTER TABLE financial_line_items ADD COLUMN value_origin VARCHAR(30) NOT NULL DEFAULT 'REPORTED'"
+                )
+
+        # Dialect-safe performance & integrity indexes
+        for ddl in (
+            "CREATE INDEX IF NOT EXISTS ix_fli_statement_id ON financial_line_items (statement_id)",
+            "CREATE INDEX IF NOT EXISTS ix_fli_stmt_concept ON financial_line_items (statement_id, concept_code)",
+            "CREATE INDEX IF NOT EXISTS ix_fs_comp_fy_pt_bas_st ON financial_statements (company_id, fiscal_year, period_type, basis, statement_type)",
+            "CREATE INDEX IF NOT EXISTS ix_fs_status ON financial_statements (validation_status)",
+            "CREATE INDEX IF NOT EXISTS ix_sal_ticker_fy ON statement_audit_log (ticker, fiscal_year, period_type, basis, statement_type)",
+            "CREATE INDEX IF NOT EXISTS ix_mo_comp_date ON market_observations (company_id, observation_date)",
+            "CREATE INDEX IF NOT EXISTS ix_vr_comp_scen_model ON valuation_runs (company_id, scenario, model_type)",
+        ):
+            conn.exec_driver_sql(ddl)
 
 
-def init_db() -> None:
-    """Create all tables and seed official PSX sectors."""
-    Base.metadata.create_all(bind=engine)
-    ensure_phase7_schema()
-    db = SessionLocal()
+def init_db(target_engine: Optional[Engine] = None) -> None:
+    """Create all tables across SQLite or PostgreSQL and seed official PSX sectors."""
+    eng = target_engine or engine
+    Base.metadata.create_all(bind=eng)
+    ensure_phase7_schema(eng)
+    sess_factory = sessionmaker(autocommit=False, autoflush=False, bind=eng) if target_engine else SessionLocal
+    db = sess_factory()
     try:
         for sec_data in OFFICIAL_PSX_SECTORS:
             if not db.query(Sector).filter_by(code=sec_data["code"]).first():
@@ -296,6 +509,7 @@ class FinancialLineItem(Base):
     note_ref = Column(String(50), nullable=True)
     is_comparative = Column(Boolean, default=False, nullable=False)
     verification_status = Column(String(30), default="EXTRACTED", nullable=False)
+    value_origin = Column(String(30), default="REPORTED", nullable=False)  # REPORTED, DERIVED, REPAIRED, UNVERIFIED
     bbox_json = Column(String(255), nullable=True)
 
     statement = relationship("FinancialStatement", back_populates="line_items")
@@ -394,7 +608,7 @@ class CorporateAction(Base):
     bonus_percentage = Column(Float, nullable=True)
     split_ratio = Column(Float, nullable=True)
     announcement_date = Column(Date, nullable=True)
-    source = Column(String(100), default="yfinance/.KA")
+    source = Column(String(255), default="yfinance/.KA")
 
     company = relationship("Company", back_populates="corporate_actions")
 
@@ -493,7 +707,7 @@ class DataQualityIssue(Base):
 
     id = Column(Integer, primary_key=True, index=True)
     entity_type = Column(String(50), nullable=False)
-    entity_id = Column(String(100), nullable=False)
+    entity_id = Column(String(255), nullable=False)
     issue_type = Column(String(100), nullable=False)
     severity = Column(String(20), default="WARNING")
     description = Column(Text, nullable=False)
@@ -509,9 +723,188 @@ class IngestionLog(Base):
     source_file_name = Column(String(255), nullable=False)
     source_sha256 = Column(String(64), nullable=False, index=True)
     stage = Column(String(50), nullable=False)
-    status = Column(String(20), nullable=False)
+    status = Column(String(60), nullable=False)
     details = Column(Text, nullable=True)
     created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
+
+
+class StatementAuditLog(Base):
+    """Immutable audit trail for restatements and any modification/demotion of VERIFIED statements."""
+    __tablename__ = "statement_audit_log"
+
+    id = Column(Integer, primary_key=True, index=True)
+    company_id = Column(Integer, ForeignKey("companies.id"), nullable=False, index=True)
+    ticker = Column(String(20), nullable=False, index=True)
+    fiscal_year = Column(Integer, nullable=False)
+    period_type = Column(String(10), nullable=False)
+    basis = Column(String(20), nullable=False)
+    statement_type = Column(String(10), nullable=False)
+    action = Column(String(80), nullable=False)
+    previous_statement_id = Column(Integer, nullable=True)
+    new_statement_id = Column(Integer, nullable=True)
+    previous_status = Column(String(30), nullable=True)
+    new_status = Column(String(30), nullable=True)
+    previous_source_file = Column(String(255), nullable=True)
+    new_source_file = Column(String(255), nullable=True)
+    previous_scale = Column(Float, nullable=True)
+    new_scale = Column(Float, nullable=True)
+    reason = Column(Text, nullable=False)
+    changed_items_json = Column(Text, nullable=True)
+    created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
+
+
+class PipelineArtifact(Base):
+    """DB-backed versioned JSON artifacts (eliminates stale static data/processed/*.json in production)."""
+    __tablename__ = "pipeline_artifacts"
+
+    id = Column(Integer, primary_key=True, index=True)
+    artifact_key = Column(String(100), unique=True, nullable=False, index=True)
+    schema_version = Column(String(30), default="1.0.0", nullable=False)
+    payload_json = Column(Text, nullable=False)
+    payload_sha256 = Column(String(64), nullable=False)
+    source_run_id = Column(String(64), nullable=True, index=True)
+    updated_at = Column(DateTime, default=lambda: datetime.now(timezone.utc), nullable=False, index=True)
+
+
+class PipelineRun(Base):
+    """Durable execution ledger for scheduled cloud/local PSX sync and analytics refresh runs."""
+    __tablename__ = "pipeline_runs"
+
+    id = Column(Integer, primary_key=True, index=True)
+    run_id = Column(String(64), unique=True, nullable=False, index=True)
+    job_name = Column(String(80), nullable=False, index=True)
+    trigger_source = Column(String(50), default="manual", nullable=False)
+    status = Column(String(30), nullable=False, index=True)  # RUNNING, SUCCESS, PARTIAL_FAILURE, FAILED, INTERRUPTED
+    started_at = Column(DateTime, default=lambda: datetime.now(timezone.utc), nullable=False, index=True)
+    finished_at = Column(DateTime, nullable=True)
+    tickers_targeted = Column(Integer, default=0, nullable=False)
+    tickers_succeeded = Column(Integer, default=0, nullable=False)
+    tickers_failed = Column(Integer, default=0, nullable=False)
+    new_prices_inserted = Column(Integer, default=0, nullable=False)
+    duplicates_prevented = Column(Integer, default=0, nullable=False)
+    new_filings_pending_count = Column(Integer, default=0, nullable=False)
+    alerts_count = Column(Integer, default=0, nullable=False)
+    latest_price_date = Column(Date, nullable=True)
+    summary_json = Column(Text, nullable=True)
+    error_message = Column(Text, nullable=True)
+
+
+class PipelineLock(Base):
+    """Distributed lease-based execution lock protecting scheduled pipelines against concurrent overlap."""
+    __tablename__ = "pipeline_locks"
+
+    lock_name = Column(String(80), primary_key=True)
+    owner_id = Column(String(120), nullable=False)
+    acquired_at = Column(DateTime, default=lambda: datetime.now(timezone.utc), nullable=False)
+    heartbeat_at = Column(DateTime, default=lambda: datetime.now(timezone.utc), nullable=False)
+    expires_at = Column(DateTime, nullable=False, index=True)
+    metadata_json = Column(Text, nullable=True)
+
+
+# ---------------------------------------------------------------------------
+# DB-First Artifact Store & Versioned Cache Invalidation
+# ---------------------------------------------------------------------------
+
+_ARTIFACT_CACHE: Dict[Tuple[int, str], Tuple[float, Optional[str], Dict[str, Any]]] = {}
+_ARTIFACT_CACHE_TTL_SEC = 30.0
+
+
+def invalidate_artifact_cache(artifact_key: Optional[str] = None) -> None:
+    """Clear in-memory DB artifact cache after pipeline writes or in tests."""
+    global _RISK_CACHE, _RISK_CACHE_MTIME
+    if artifact_key is None:
+        _ARTIFACT_CACHE.clear()
+        _RISK_CACHE = None
+        _RISK_CACHE_MTIME = None
+    else:
+        for k in [k for k in _ARTIFACT_CACHE if k[1] == artifact_key]:
+            _ARTIFACT_CACHE.pop(k, None)
+        if artifact_key == "risk_analytics":
+            _RISK_CACHE = None
+            _RISK_CACHE_MTIME = None
+
+
+def upsert_pipeline_artifact(
+    db: Session,
+    artifact_key: str,
+    payload: Dict[str, Any],
+    *,
+    schema_version: str = "1.0.0",
+    source_run_id: Optional[str] = None,
+    commit: bool = True,
+) -> PipelineArtifact:
+    """Persist or atomically update a processed JSON artifact inside the active SQLite/PostgreSQL DB."""
+    raw = json.dumps(payload, sort_keys=False)
+    sha = hashlib.sha256(raw.encode("utf-8")).hexdigest()
+    now_utc = datetime.now(timezone.utc).replace(tzinfo=None)
+    row = db.query(PipelineArtifact).filter(PipelineArtifact.artifact_key == artifact_key).first()
+    if row is None:
+        row = PipelineArtifact(
+            artifact_key=artifact_key,
+            schema_version=schema_version,
+            payload_json=raw,
+            payload_sha256=sha,
+            source_run_id=source_run_id,
+            updated_at=now_utc,
+        )
+        db.add(row)
+    else:
+        row.schema_version = schema_version
+        row.payload_json = raw
+        row.payload_sha256 = sha
+        row.source_run_id = source_run_id or row.source_run_id
+        row.updated_at = now_utc
+    if commit:
+        db.commit()
+    invalidate_artifact_cache(artifact_key)
+    return row
+
+
+def load_pipeline_artifact(
+    db: Optional[Session],
+    artifact_key: str,
+    *,
+    fallback_path: Optional[Path] = None,
+    allow_file_fallback: Optional[bool] = None,
+) -> Optional[Dict[str, Any]]:
+    """
+    Load a processed JSON artifact from `pipeline_artifacts` first (with short TTL cache).
+    In PostgreSQL or Vercel production runtimes, `allow_file_fallback` defaults to False so
+    stale bundled `data/processed/*.json` files are never silently served over live cloud data.
+    """
+    if allow_file_fallback is None:
+        allow_file_fallback = (DB_BACKEND == "sqlite") and (not os.environ.get("VERCEL"))
+
+    bind_id = id(db.get_bind()) if db is not None else id(engine)
+    cache_key = (bind_id, artifact_key)
+    now_m = time.monotonic()
+
+    if db is not None:
+        try:
+            cached = _ARTIFACT_CACHE.get(cache_key)
+            # Lightweight freshness check on payload_sha256 when TTL elapsed
+            if cached is not None and (now_m - cached[0]) < _ARTIFACT_CACHE_TTL_SEC:
+                return cached[2]
+            row = db.query(PipelineArtifact).filter(PipelineArtifact.artifact_key == artifact_key).first()
+            if row is not None and row.payload_json:
+                if cached is not None and cached[1] == row.payload_sha256:
+                    _ARTIFACT_CACHE[cache_key] = (now_m, row.payload_sha256, cached[2])
+                    return cached[2]
+                parsed = json.loads(row.payload_json)
+                if isinstance(parsed, dict):
+                    _ARTIFACT_CACHE[cache_key] = (now_m, row.payload_sha256, parsed)
+                    return parsed
+        except Exception:
+            pass
+
+    if allow_file_fallback and fallback_path is not None and fallback_path.exists():
+        try:
+            parsed = json.loads(fallback_path.read_text(encoding="utf-8"))
+            if isinstance(parsed, dict):
+                return parsed
+        except Exception:
+            pass
+    return None
 
 
 
@@ -545,6 +938,8 @@ class DivergenceDetails(BaseModel):
     median_value: Optional[float] = None
     spread_ratio: float
     max_min_ratio: float
+    category: Optional[str] = None
+    explanation: Optional[str] = None
 
 
 class ModelBreakdownItem(BaseModel):
@@ -643,6 +1038,7 @@ class ValuationResponse(BaseModel):
     monte_carlo: Optional[Dict[str, Any]] = None
     beta_bottom_up: Optional[float] = None
     valuation_confidence: Optional[str] = None
+    macro_provenance: Optional[Dict[str, Any]] = None
     trade_readiness: Optional[Dict[str, Any]] = None
 
 
@@ -665,19 +1061,43 @@ def _load_market_rules() -> Dict[str, Any]:
     return _RULES_CACHE
 
 
-def _load_risk_stocks() -> Dict[str, Any]:
-    global _RISK_CACHE
-    if _RISK_CACHE is not None:
-        return _RISK_CACHE
-    p = ROOT_DIR / "data/processed/risk_analytics.json"
-    if p.exists():
+_RISK_CACHE_MTIME: Optional[float] = None
+
+
+def _load_risk_stocks(db: Optional[Session] = None) -> Dict[str, Any]:
+    global _RISK_CACHE, _RISK_CACHE_MTIME
+    # DB-first load so PostgreSQL cloud worker refreshes immediately update trade-readiness liquidity metrics
+    if db is not None:
+        art = load_pipeline_artifact(
+            db,
+            "risk_analytics",
+            fallback_path=ROOT_DIR / "data/processed/risk_analytics.json",
+        )
+        if isinstance(art, dict) and isinstance(art.get("stocks"), dict):
+            return art["stocks"]
+    elif DB_BACKEND == "postgresql" or os.environ.get("VERCEL"):
+        sess = SessionLocal()
         try:
+            art = load_pipeline_artifact(sess, "risk_analytics", allow_file_fallback=False)
+            if isinstance(art, dict) and isinstance(art.get("stocks"), dict):
+                return art["stocks"]
+        except Exception:
+            pass
+        finally:
+            sess.close()
+
+    p = ROOT_DIR / "data/processed/risk_analytics.json"
+    if (DB_BACKEND == "sqlite" and not os.environ.get("VERCEL")) and p.exists():
+        try:
+            mtime = p.stat().st_mtime
+            if _RISK_CACHE is not None and _RISK_CACHE_MTIME == mtime:
+                return _RISK_CACHE
             _RISK_CACHE = json.loads(p.read_text(encoding="utf-8")).get("stocks", {})
+            _RISK_CACHE_MTIME = mtime
             return _RISK_CACHE
         except Exception:
             pass
-    _RISK_CACHE = {}
-    return _RISK_CACHE
+    return {}
 
 
 def evaluate_trade_readiness(
@@ -687,11 +1107,16 @@ def evaluate_trade_readiness(
     latest_price_date: Optional[Any],
     free_float_pct: Optional[float] = None,
     reference_max_price_date: Optional[Any] = None,
+    shariah_compliant: Optional[bool] = None,
+    db: Optional[Session] = None,
 ) -> Dict[str, Any]:
     """
-    Stage 5.1 Rule-Computed Trade-Readiness Evaluator (never styling-driven).
+    Stage 5.1 / Stage 9 Rule-Computed Decision-Readiness Evaluator (never styling-driven).
     Returns status in {TRADE_READY, RESEARCH_ONLY, INSUFFICIENT_VERIFIED_DATA}, explicit checks,
     itemized failed-gate reasons, and risk flags.
+
+    CRITICAL: TRADE_READY verifies data quality, multi-model convergence, accounting closure,
+    fresh pricing, and PSX liquidity — it is NOT a buy recommendation.
     """
     rules = _load_market_rules().get("liquidity_trade_readiness_thresholds", {})
     min_adv = float(rules.get("min_avg_daily_traded_value_60d_pkr", 25_000_000.0))
@@ -699,14 +1124,29 @@ def evaluate_trade_readiness(
     min_ff = float(rules.get("min_free_float_pct", 0.10))
     max_px_stale = int(rules.get("max_price_staleness_calendar_days", 5))
 
-    risk_stock = _load_risk_stocks().get(ticker.upper(), {})
+    risk_stock = _load_risk_stocks(db).get(ticker.upper(), {})
     adv60 = risk_stock.get("adv_60d_pkr")
     days_liq = risk_stock.get("days_to_liquidate_5m_at_10pct_adv")
     params = contract.get("params") or {}
 
     val_status = contract.get("valuation_status")
     verified_fresh = val_status == "VERIFIED" and not contract.get("valuation_data_warning")
-    accounting_ok = (params.get("scale_anomalies_blocked") or 0) == 0 if isinstance(params.get("scale_anomalies_blocked"), int) else True
+
+    # Accounting gate: zero blocked scale anomalies (int or list) AND full BS/PL/CF verified on latest FY when reported
+    raw_blocked = params.get("scale_anomalies_blocked")
+    if isinstance(raw_blocked, list):
+        no_scale_anomalies = len(raw_blocked) == 0
+    elif isinstance(raw_blocked, int):
+        no_scale_anomalies = raw_blocked == 0
+    else:
+        no_scale_anomalies = True
+
+    ver_types = params.get("verified_statement_types_latest")
+    if isinstance(ver_types, list) and len(ver_types) > 0:
+        all_3_verified = {"BS", "PL", "CF"}.issubset(set(ver_types))
+    else:
+        all_3_verified = True
+    accounting_ok = bool(no_scale_anomalies and all_3_verified)
 
     px_fresh = True
     if latest_price_date is None:
@@ -719,11 +1159,13 @@ def evaluate_trade_readiness(
 
     div_warn = bool(contract.get("valuation_divergence_warning"))
     val_conf = params.get("valuation_confidence") or ("LOW" if div_warn else "HIGH")
-    models_converged = (not div_warn) and (val_conf != "LOW")
+    norm_weights = params.get("normalized_weights")
+    has_multi_model = True if not isinstance(norm_weights, dict) else (len(norm_weights) >= 2)
+    models_converged = bool((not div_warn) and (val_conf != "LOW") and has_multi_model)
 
     liq_adv_ok = (adv60 is not None and float(adv60) >= min_adv)
     liq_days_ok = (days_liq is not None and float(days_liq) <= max_days_liq)
-    ff_ok = True if (free_float_pct is None) else (float(free_float_pct) >= min_ff * 100.0 if float(free_float_pct) > 1.0 else float(free_float_pct) >= min_ff)
+    ff_ok = False if (free_float_pct is None) else (float(free_float_pct) >= min_ff * 100.0 if float(free_float_pct) > 1.0 else float(free_float_pct) >= min_ff)
     liquidity_ok = bool(liq_adv_ok and liq_days_ok and ff_ok)
 
     checks = {
@@ -740,11 +1182,21 @@ def evaluate_trade_readiness(
     if not verified_fresh:
         reasons.append(f"Valuation status is {val_status} (requires VERIFIED fresh filings)")
         risk_flags.append("STALE_OR_UNVERIFIED_DATA")
+    if not no_scale_anomalies:
+        reasons.append("One or more financial statements blocked by reporting-scale sanity gate")
+        risk_flags.append("SCALE_ANOMALY_BLOCKED")
+    if not all_3_verified:
+        missing_st = sorted({"BS", "PL", "CF"} - set(ver_types or []))
+        reasons.append(f"Latest fiscal year missing VERIFIED {', '.join(missing_st)} statement(s)")
+        risk_flags.append("INCOMPLETE_VERIFIED_STATEMENTS")
     if not px_fresh:
         reasons.append(f"Price date stale (> {max_px_stale} days behind latest exchange session)")
         risk_flags.append("STALE_PRICE")
-    if not models_converged:
-        reasons.append("Valuation models diverge >50% (confidence marked LOW)")
+    if not has_multi_model:
+        reasons.append("Single-model fallback valuation only (< 2 valid independent models)")
+        risk_flags.append("SINGLE_MODEL_FALLBACK")
+    elif not models_converged:
+        reasons.append("Valuation models diverge >50% or >3.0x (confidence marked LOW)")
         risk_flags.append("MODEL_DIVERGENCE")
     if not liq_adv_ok:
         adv_m = f"PKR {adv60/1e6:.1f}M" if adv60 is not None else "N/A"
@@ -754,15 +1206,34 @@ def evaluate_trade_readiness(
         reasons.append(f"Days to liquidate PKR 5M position ({days_liq}d) exceeds {max_days_liq:.0f}d cap")
         risk_flags.append("LIQUIDITY_IMPACT")
     if not ff_ok:
-        reasons.append(f"Free float ({free_float_pct}%) below {min_ff*100:.0f}% threshold")
+        ff_str = f"{free_float_pct}%" if free_float_pct is not None else "missing"
+        reasons.append(f"Free float ({ff_str}) below {min_ff*100:.0f}% threshold")
         risk_flags.append("LOW_FREE_FLOAT")
     if not shariah_present:
         reasons.append("KMI-30 Shariah compliance status not determinable")
         risk_flags.append("SHARIAH_INDETERMINATE")
+    elif shariah_compliant is False:
+        risk_flags.append("SHARIAH_PROXY_SCREEN_FLAGGED")
 
     cd_hc = contract.get("circular_debt_haircut_per_share") or 0.0
     if cd_hc and float(cd_hc) > 0:
         risk_flags.append("CIRCULAR_DEBT_EXPOSURE")
+
+    m_score = params.get("latest_beneish_m_score")
+    if m_score is not None and float(m_score) > -1.78:
+        risk_flags.append("ELEVATED_ACCRUAL_RISK")
+
+    sloan = params.get("latest_sloan_accrual_ratio")
+    if sloan is not None and abs(float(sloan)) > 0.10:
+        risk_flags.append("ELEVATED_SLOAN_ACCRUALS")
+
+    altman_z = params.get("latest_altman_z_prime")
+    if altman_z is not None and float(altman_z) < 1.81:
+        risk_flags.append("ALTMAN_DISTRESS_ZONE")
+
+    upside_v = contract.get("upside_pct")
+    if upside_v is not None and float(upside_v) <= -0.15:
+        risk_flags.append("OVERVALUED_VS_BASE_FV")
 
     if val_status == "INSUFFICIENT_VERIFIED_DATA" or not contract.get("available"):
         status = "INSUFFICIENT_VERIFIED_DATA"
@@ -773,6 +1244,8 @@ def evaluate_trade_readiness(
 
     return {
         "status": status,
+        "valuation_stance": contract.get("classification"),
+        "investment_recommendation": "NONE_DECISION_SUPPORT_ONLY",
         "checks": checks,
         "reasons": reasons,
         "risk_flags": risk_flags,
@@ -781,6 +1254,10 @@ def evaluate_trade_readiness(
         "annualized_volatility": risk_stock.get("annualized_volatility"),
         "max_drawdown_1y": risk_stock.get("max_drawdown_1y"),
         "cvar_95_daily": risk_stock.get("cvar_95_daily"),
+        "readiness_note": (
+            "TRADE_READY confirms verified filings, multi-model convergence, and PSX liquidity — "
+            "it is NOT a buy recommendation. Evaluate Valuation Stance and Risk Flags separately."
+        ),
         "disclaimer": "Decision-support research terminal only — not investment advice; no guaranteed returns.",
     }
 
@@ -944,6 +1421,8 @@ def extract_composite_contract(
             median_value=float(div_raw["median_value_pkr"]) if div_raw.get("median_value_pkr") is not None else None,
             spread_ratio=float(div_raw["spread_ratio"]),
             max_min_ratio=float(div_raw["max_min_ratio"]),
+            category=div_raw.get("category"),
+            explanation=div_raw.get("explanation"),
         )
 
     return {
@@ -979,6 +1458,16 @@ __all__ = [
     "ROOT_DIR",
     "Settings",
     "settings",
+    "DB_BACKEND",
+    "DB_POOL_MODE",
+    "DB_MISCONFIGURED_REASON",
+    "is_postgres_url",
+    "is_pooled_postgres_url",
+    "mask_database_url",
+    "normalize_database_url",
+    "get_direct_database_url",
+    "resolve_runtime_database_config",
+    "build_sqlalchemy_engine",
     "engine",
     "SessionLocal",
     "Base",
@@ -1000,6 +1489,13 @@ __all__ = [
     "MLExperimentRun",
     "DataQualityIssue",
     "IngestionLog",
+    "StatementAuditLog",
+    "PipelineArtifact",
+    "PipelineRun",
+    "PipelineLock",
+    "invalidate_artifact_cache",
+    "upsert_pipeline_artifact",
+    "load_pipeline_artifact",
     "StatementValidationStatus",
     "ValuationStatus",
     "ModelStatus",

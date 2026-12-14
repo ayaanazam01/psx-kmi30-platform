@@ -4,7 +4,7 @@ import { useState } from 'react';
 import { NavLink, useNavigate } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { Activity, BarChart3, BookOpen, Building2, Calculator, Database, FileSpreadsheet, FileText, Filter, FlaskConical, GitCompare, Layers, Menu, PieChart, ShieldAlert, ShieldCheck, X, FileCheck2, Hash, AlertTriangle, CheckCircle2, Info } from 'lucide-react';
-import { endpoints, ProvenanceCell, fmtPKRCompact, fmtNum, classificationBadge, fmtPKR, fmtPct, fmtUpsidePct, type ModelBreakdownItem, type ValuationResponse, type ValuationStatus } from '../api/client';
+import { endpoints, ProvenanceCell, fmtPKRCompact, fmtNum, classificationBadge, fmtPKR, fmtPct, fmtUpsidePct, tradeReadinessBadge, tradeReadinessLabel, type ModelBreakdownItem, type ValuationResponse, type ValuationStatus } from '../api/client';
 
 // --- AppLayout.tsx ---
 
@@ -45,7 +45,7 @@ export function AppLayout({ children, selectedTicker, onSelectTicker }: AppLayou
   });
 
   const mlVerified = Boolean(mlData?.any_model_beats_baseline);
-  const mlPromoStatus: string = mlData?.ml_promotion_status || (mlVerified ? 'VALIDATED' : 'EXPLORATORY');
+  const mlPromoStatus: string = mlData?.ml_promotion_status || (mlVerified ? 'VALIDATED' : 'DISABLED');
 
   const tickers: string[] =
     universeData?.constituents?.map((c: { ticker: string }) => c.ticker) ?? KMI30_DEFAULT_TICKERS;
@@ -166,15 +166,26 @@ export function AppLayout({ children, selectedTicker, onSelectTicker }: AppLayou
           </div>
           <div className="flex items-center justify-between">
             <span className="flex items-center gap-1">
-              <Database className="w-3 h-3" /> SQLite ({health?.journal_mode?.toUpperCase() ?? 'DB'})
+              <Database className="w-3 h-3" />{' '}
+              {health?.db_backend === 'postgresql'
+                ? `PostgreSQL${health?.db_server_version ? ` ${health.db_server_version}` : ''}`
+                : health?.db_backend === 'unconfigured'
+                  ? 'DB Unconfigured'
+                  : `SQLite (${health?.journal_mode?.toUpperCase() ?? 'DB'})`}
             </span>
-            <span className="text-slate-300">
+            <span
+              className={
+                healthError || health?.database !== 'healthy'
+                  ? 'text-rose-400'
+                  : 'text-slate-300'
+              }
+            >
               {healthError ? 'unreachable' : health?.database ?? '...'}
             </span>
           </div>
           <div className="flex items-center justify-between text-[10px] text-slate-500">
             <span>DB Integrity</span>
-            <span className={health?.db_integrity === 'ok' ? 'text-emerald-400' : 'text-amber-300'}>
+            <span className={health?.db_integrity === 'ok' ? 'text-emerald-400' : 'text-rose-400'}>
               {healthError ? 'error' : health?.db_integrity ?? 'checking'}
             </span>
           </div>
@@ -193,7 +204,31 @@ export function AppLayout({ children, selectedTicker, onSelectTicker }: AppLayou
           {health?.newest_price_date && (
             <div className="flex items-center justify-between text-[10px] text-slate-500">
               <span>Prices As-Of</span>
-              <span className="text-slate-300">{health.newest_price_date}</span>
+              <span className={health?.data_freshness?.stale_warning ? 'text-amber-300' : 'text-slate-300'}>
+                {health.newest_price_date}
+                {health?.data_freshness?.price_lag_calendar_days != null
+                  ? ` (${health.data_freshness.price_lag_calendar_days}d)`
+                  : ''}
+              </span>
+            </div>
+          )}
+          {health?.data_freshness?.last_run_status && (
+            <div
+              className="flex items-center justify-between text-[10px] text-slate-500"
+              title={`Last successful sync: ${health?.data_freshness?.last_successful_sync_utc ?? 'Never'}`}
+            >
+              <span>Sync Status</span>
+              <span
+                className={
+                  health?.data_freshness?.last_run_failed || health?.database !== 'healthy'
+                    ? 'text-rose-400'
+                    : health?.data_freshness?.last_run_status === 'SUCCESS'
+                      ? 'text-emerald-400'
+                      : 'text-amber-300'
+                }
+              >
+                {health?.database !== 'healthy' ? 'DB ERROR' : health.data_freshness.last_run_status}
+              </span>
             </div>
           )}
         </div>
@@ -322,10 +357,41 @@ export function ProvenanceDrawer({
 
         <div className="space-y-4 text-sm">
           <div className="bg-slate-900/80 border border-slate-800 rounded-lg p-4">
-            <div className="text-xs text-slate-400">Canonical Concept</div>
+            <div className="flex items-center justify-between gap-2">
+              <div className="text-xs text-slate-400">Canonical Concept</div>
+              {cell.value_origin && (
+                <span
+                  className={`px-2 py-0.5 text-[10px] font-mono rounded-full border ${
+                    cell.value_origin === 'REPORTED'
+                      ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
+                      : cell.value_origin === 'DERIVED'
+                      ? 'bg-sky-500/15 text-sky-300 border-sky-500/30'
+                      : cell.value_origin === 'REPAIRED'
+                      ? 'bg-amber-500/15 text-amber-300 border-amber-500/30'
+                      : 'bg-rose-500/15 text-rose-300 border-rose-500/30'
+                  }`}
+                >
+                  {cell.value_origin}
+                </span>
+              )}
+            </div>
             <div className="font-mono text-emerald-300 font-semibold mt-1">{conceptCode}</div>
             <div className="text-xs text-slate-400 mt-3">Verbatim Source Label</div>
             <div className="text-white font-medium mt-1">{cell.raw_label}</div>
+            {cell.raw_value_text && (
+              <>
+                <div className="text-xs text-slate-400 mt-3">Verbatim PDF Token</div>
+                <div className="font-mono text-xs text-slate-200 mt-1">{cell.raw_value_text}</div>
+              </>
+            )}
+            {cell.verification_evidence && (
+              <>
+                <div className="text-xs text-slate-400 mt-3">Verification / Derivation Evidence</div>
+                <div className="font-mono text-[11px] text-slate-300 break-words mt-1">
+                  {cell.verification_evidence}
+                </div>
+              </>
+            )}
           </div>
 
           <div className="grid grid-cols-2 gap-3">
@@ -449,6 +515,132 @@ export function QualityStatusBadge({
   );
 }
 
+export function TradeReadinessBadge({
+  status,
+  reasons,
+  compact = false,
+}: {
+  status?: string | null;
+  reasons?: string[];
+  compact?: boolean;
+}) {
+  const tip =
+    status === 'TRADE_READY'
+      ? 'Passed all 6 Decision-Readiness gates (verified filings, accounting closure, fresh price, >=2 converged models, PSX liquidity, Shariah screened). Not a buy recommendation — check Valuation Stance separately.'
+      : reasons && reasons.length > 0
+        ? `Research Only — Failed gates: ${reasons.join(' | ')}`
+        : 'Decision-readiness status computed from objective data, model, and liquidity gates.';
+  return (
+    <span
+      title={tip}
+      className={`inline-flex items-center gap-1 px-2 py-0.5 text-[10px] font-mono rounded border ${tradeReadinessBadge(status)}`}
+    >
+      {status === 'TRADE_READY' ? (
+        <CheckCircle2 className="w-3 h-3 shrink-0" />
+      ) : (
+        <AlertTriangle className="w-3 h-3 shrink-0" />
+      )}
+      <span>{compact ? tradeReadinessLabel(status) : `${tradeReadinessLabel(status)}${status === 'TRADE_READY' ? ' (Data/Liq)' : ''}`}</span>
+    </span>
+  );
+}
+
+const GATE_LABELS: Record<string, string> = {
+  verified_fresh_filings: 'Verified Fresh Annual Filings',
+  accounting_gates_passed: 'BS/PL/CF Accounting & Scale Closure',
+  price_fresh: 'Fresh Exchange Price (<=5d)',
+  valuation_models_converged: '>=2 Independent Models Converged',
+  liquidity_passed: 'PSX Liquidity (ADV >=25M & FF >=10%)',
+  shariah_determinable: 'KMI-30 Shariah Screen Determinable',
+};
+
+export function ReadinessGateChecklist({
+  readiness,
+}: {
+  readiness: NonNullable<ValuationResponse['trade_readiness']>;
+}) {
+  return (
+    <div className="bg-[#111827] border border-slate-800 rounded-xl p-4 space-y-3 text-xs">
+      <div className="flex items-center justify-between gap-2">
+        <div>
+          <span className="font-semibold text-white">Rule-Computed Decision-Readiness Gate</span>
+          <p className="text-[10px] text-slate-400 mt-0.5">
+            Verifies data integrity, model convergence &amp; PSX liquidity &mdash; distinct from Valuation Stance (not a Buy signal).
+          </p>
+        </div>
+        <TradeReadinessBadge status={readiness.status} reasons={readiness.reasons} />
+      </div>
+
+      {/* Explicit 6-Gate Pass/Fail Matrix */}
+      {readiness.checks && (
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 font-mono text-[11px]">
+          {Object.entries(readiness.checks).map(([key, passed]) => (
+            <div
+              key={key}
+              className={`flex items-center justify-between px-2.5 py-1.5 rounded border ${
+                passed
+                  ? 'bg-emerald-500/5 border-emerald-500/20 text-emerald-200'
+                  : 'bg-rose-500/10 border-rose-500/25 text-rose-200'
+              }`}
+            >
+              <span className="truncate pr-2">{GATE_LABELS[key] || key}</span>
+              <span className="font-bold shrink-0">{passed ? 'PASS' : 'FAIL'}</span>
+            </div>
+          ))}
+        </div>
+      )}
+
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 font-mono text-[11px] text-slate-300 bg-slate-900/70 border border-slate-800 rounded-lg p-2.5">
+        <div>
+          <div className="text-[10px] text-slate-500">60d ADV</div>
+          <div className="text-white font-semibold">{fmtPKRCompact(readiness.adv_60d_pkr)}</div>
+        </div>
+        <div>
+          <div className="text-[10px] text-slate-500">Liq 5M @10%</div>
+          <div className="text-white font-semibold">{readiness.days_to_liquidate_5m_at_10pct_adv ?? 'N/A'} d</div>
+        </div>
+        <div>
+          <div className="text-[10px] text-slate-500">1Y Vol</div>
+          <div className="text-white font-semibold">{fmtPct(readiness.annualized_volatility)}</div>
+        </div>
+        <div>
+          <div className="text-[10px] text-slate-500">95% CVaR / DD</div>
+          <div className="text-rose-300 font-semibold">
+            {fmtPct(readiness.cvar_95_daily, 2)} / {fmtPct(readiness.max_drawdown_1y, 1)}
+          </div>
+        </div>
+      </div>
+
+      {readiness.reasons.length > 0 && (
+        <ul className="list-disc pl-4 text-[11px] text-amber-300/90 space-y-0.5">
+          {readiness.reasons.map((rsn, i) => (
+            <li key={i}>{rsn}</li>
+          ))}
+        </ul>
+      )}
+
+      {readiness.risk_flags.length > 0 && (
+        <div className="flex flex-wrap gap-1.5 pt-0.5">
+          {readiness.risk_flags.map((fl) => (
+            <span
+              key={fl}
+              className={`px-2 py-0.5 rounded font-mono text-[10px] border ${
+                fl === 'OVERVALUED_VS_BASE_FV' || fl === 'SHARIAH_PROXY_SCREEN_FLAGGED' || fl === 'ALTMAN_DISTRESS_ZONE'
+                  ? 'bg-rose-500/15 text-rose-300 border-rose-500/30'
+                  : fl === 'ELEVATED_SLOAN_ACCRUALS' || fl === 'ELEVATED_ACCRUAL_RISK'
+                    ? 'bg-amber-500/15 text-amber-300 border-amber-500/30'
+                    : 'bg-slate-800 text-slate-300 border-slate-700'
+              }`}
+            >
+              {fl}
+            </span>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
 interface ValuationHeaderCardProps {
   data: ValuationResponse;
 }
@@ -464,7 +656,7 @@ export function ValuationHeaderCard({ data }: ValuationHeaderCardProps) {
     <div className="space-y-4">
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
         <div>
-          <div className="flex items-center gap-2.5 flex-wrap">
+          <div className="flex items-center gap-2 flex-wrap">
             <h1 className="text-xl font-bold text-white">
               Sector-Specific Equity Valuation &mdash; {data.name || data.ticker} ({data.ticker})
             </h1>
@@ -473,8 +665,17 @@ export function ValuationHeaderCard({ data }: ValuationHeaderCardProps) {
               fiscalYearUsed={data.fiscal_year_used}
               warning={data.valuation_data_warning}
             />
-            <span className={`px-2 py-0.5 text-xs rounded border ${classificationBadge(data.classification)}`}>
-              {data.classification}
+            {data.trade_readiness && (
+              <TradeReadinessBadge
+                status={data.trade_readiness.status}
+                reasons={data.trade_readiness.reasons}
+              />
+            )}
+            <span
+              title="Valuation Stance based on Margin of Safety and inter-model convergence"
+              className={`px-2 py-0.5 text-xs rounded border ${classificationBadge(data.classification)}`}
+            >
+              Stance: {data.classification}
             </span>
           </div>
           <p className="text-xs text-slate-400 mt-1 font-mono">
@@ -591,14 +792,22 @@ export function ValuationHeaderCard({ data }: ValuationHeaderCardProps) {
           {data.valuation_divergence_warning && divDetails && (
             <div className="bg-amber-500/10 border border-amber-500/30 rounded-xl p-3.5 flex items-start gap-2.5 text-xs text-amber-100">
               <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
-              <div>
-                <span className="font-semibold text-amber-300">Inter-Model Divergence Warning:</span> Active models
-                diverge by <span className="font-mono font-bold">{(divDetails.spread_ratio * 100).toFixed(0)}%</span> (
-                <span className="font-mono">{divDetails.max_min_ratio.toFixed(2)}x</span> high/low ratio):{' '}
-                <span className="font-mono">{divDetails.high_model}</span> at{' '}
-                <span className="font-mono">PKR {fmtNum(divDetails.high_value)}</span> vs{' '}
-                <span className="font-mono">{divDetails.low_model}</span> at{' '}
-                <span className="font-mono">PKR {fmtNum(divDetails.low_value)}</span>.
+              <div className="space-y-1">
+                <div>
+                  <span className="font-semibold text-amber-300">Inter-Model Divergence Warning:</span> Active models
+                  diverge by <span className="font-mono font-bold">{(divDetails.spread_ratio * 100).toFixed(0)}%</span> (
+                  <span className="font-mono">{divDetails.max_min_ratio.toFixed(2)}x</span> high/low ratio):{' '}
+                  <span className="font-mono">{divDetails.high_model}</span> at{' '}
+                  <span className="font-mono">PKR {fmtNum(divDetails.high_value)}</span> vs{' '}
+                  <span className="font-mono">{divDetails.low_model}</span> at{' '}
+                  <span className="font-mono">PKR {fmtNum(divDetails.low_value)}</span>.
+                </div>
+                {divDetails.explanation && (
+                  <div className="text-[11px] text-amber-200/90 leading-relaxed">
+                    <span className="font-mono text-amber-300/90">[{divDetails.category || 'ROOT_CAUSE'}]</span>{' '}
+                    {divDetails.explanation}
+                  </div>
+                )}
               </div>
             </div>
           )}
@@ -615,7 +824,9 @@ interface ModelBreakdownCardsProps {
 const EXCLUSION_LABELS: Record<string, string> = {
   DISABLED_FOR_SECTOR: 'Disabled for Sector',
   NON_MEANINGFUL_DIVIDEND: 'Non-Meaningful Dividend',
+  UNSUITABLE_LOW_PAYOUT_REINVESTOR: 'Low-Payout Reinvestor (<30% Payout)',
   NON_POSITIVE_OR_MISSING_FCFF: 'Non-Positive FCFF',
+  NON_POSITIVE_TERMINAL_FCFF: 'Non-Positive Terminal FCFF',
   NON_POSITIVE_EQUITY_VALUE: 'Non-Positive Equity Value',
   DA_SCALE_ANOMALY: 'D&A Scale Anomaly',
 };
@@ -689,8 +900,11 @@ export function ModelBreakdownCards({ models }: ModelBreakdownCardsProps) {
                   )}
                 </div>
               ) : (
-                <div className="text-[11px] text-slate-500 mt-1">
-                  Weight: 0.0% ({reasonText})
+                <div className="text-[11px] text-slate-500 mt-1 space-y-1">
+                  <div>Weight: 0.0% ({reasonText})</div>
+                  {typeof m.details?.suitability_note === 'string' && (
+                    <div className="text-[10px] text-slate-400 leading-snug">{m.details.suitability_note}</div>
+                  )}
                 </div>
               )}
             </div>

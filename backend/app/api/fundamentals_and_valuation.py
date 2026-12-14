@@ -31,7 +31,11 @@ from backend.app.core import (
     extract_composite_contract,
     parse_params_json,
 )
-from backend.app.services.fundamentals import get_metric_registry, load_shariah_methodology
+from backend.app.services.fundamentals import (
+    classify_shariah_provenance,
+    get_metric_registry,
+    load_shariah_methodology,
+)
 from backend.app.services.quant_research import synthesize_company_research
 from backend.app.services.valuation import (
     BANK_SECTOR_CODES,
@@ -67,6 +71,30 @@ def get_company_detail(ticker: str, db: Session = Depends(get_db)) -> Dict[str, 
         raise HTTPException(status_code=404, detail=f"Company '{t}' not found in KMI-30 universe")
 
     memo = synthesize_company_research(db, t)
+    from sqlalchemy import func as _sql_func
+    base_val = (
+        db.query(ValuationRun)
+        .filter(ValuationRun.company_id == comp.id, ValuationRun.model_type == "COMPOSITE", ValuationRun.scenario == "BASE")
+        .first()
+    )
+    contract = extract_composite_contract(db, comp.id, base_val, latest_price_pkr=comp.latest_price_pkr)
+    sh_latest = (
+        db.query(ShariahScreening)
+        .filter(ShariahScreening.company_id == comp.id)
+        .order_by(ShariahScreening.fiscal_year.desc())
+        .first()
+    )
+    max_mkt_dt = db.query(_sql_func.max(Company.latest_price_date)).scalar()
+    tr_eval = evaluate_trade_readiness(
+        ticker=t,
+        contract=contract,
+        shariah_present=sh_latest is not None,
+        latest_price_date=comp.latest_price_date,
+        free_float_pct=comp.free_float_pct,
+        reference_max_price_date=max_mkt_dt,
+        shariah_compliant=sh_latest.is_compliant if sh_latest else None,
+        db=db,
+    )
     memo.update({
         "shares_outstanding": comp.shares_outstanding,
         "free_float_shares": comp.free_float_shares,
@@ -78,6 +106,7 @@ def get_company_detail(ticker: str, db: Session = Depends(get_db)) -> Dict[str, 
         "latest_price_date": comp.latest_price_date.isoformat() if comp.latest_price_date else None,
         "fiscal_year_end_month": comp.fiscal_year_end_month,
         "psx_profile_url": f"https://dps.psx.com.pk/company/{comp.ticker}",
+        "trade_readiness": tr_eval,
     })
     return memo
 
@@ -128,6 +157,7 @@ def get_company_provenance(
                 "filing_date": st.filing_date.isoformat(),
                 "concept_code": li.concept_code,
                 "raw_label": li.raw_label,
+                "raw_value_text": li.raw_value_text,
                 "reported_value": li.reported_value,
                 "reporting_scale": 1.0 if li.concept_code in ("eps_basic", "eps_diluted", "dps") else st.reporting_scale,
                 "normalized_value_pkr": li.normalized_value_pkr,
@@ -140,6 +170,8 @@ def get_company_provenance(
                 "extraction_method": st.extraction_method,
                 "validation_status": st.validation_status,
                 "verification_status": li.verification_status,
+                "value_origin": li.value_origin,
+                "verification_evidence": li.verification_evidence,
             }
             for li, st in rows
         ],
@@ -213,12 +245,21 @@ def get_financial_statements(
 
     if basis and basis.upper() in available_bases:
         selected_basis = basis.upper()
-    elif "CONSOLIDATED" in available_bases and "UNCONSOLIDATED" in available_bases:
-        c_cnt = sum(1 for s in all_stmts if s.basis == "CONSOLIDATED")
-        u_cnt = sum(1 for s in all_stmts if s.basis == "UNCONSOLIDATED")
-        selected_basis = "CONSOLIDATED" if c_cnt >= max(1, u_cnt - 2) else "UNCONSOLIDATED"
     else:
-        selected_basis = available_bases[0]
+        val_b_row = (
+            db.query(ValuationRun.parameters_json)
+            .filter(ValuationRun.company_id == comp.id, ValuationRun.model_type == "COMPOSITE", ValuationRun.scenario == "BASE")
+            .first()
+        )
+        val_pref_b = parse_params_json(val_b_row[0]).get("basis") if val_b_row else None
+        if val_pref_b and val_pref_b in available_bases:
+            selected_basis = val_pref_b
+        elif "CONSOLIDATED" in available_bases and "UNCONSOLIDATED" in available_bases:
+            c_cnt = sum(1 for s in all_stmts if s.basis == "CONSOLIDATED")
+            u_cnt = sum(1 for s in all_stmts if s.basis == "UNCONSOLIDATED")
+            selected_basis = "CONSOLIDATED" if c_cnt >= max(1, u_cnt - 2) else "UNCONSOLIDATED"
+        else:
+            selected_basis = available_bases[0]
 
     filtered = [s for s in all_stmts if s.basis == selected_basis]
     if statement_type:
@@ -265,6 +306,8 @@ def get_financial_statements(
                 "proposed_value": li.proposed_value,
                 "correction_reason": li.correction_reason,
                 "verification_evidence": li.verification_evidence,
+                "verification_status": li.verification_status,
+                "value_origin": li.value_origin,
                 "reporting_scale": 1.0 if li.concept_code in ("eps_basic", "eps_diluted", "dps") else st.reporting_scale,
                 "page_number": li.page_number,
                 "note_ref": li.note_ref,
@@ -320,7 +363,16 @@ def get_company_ratios(
     if basis and basis.upper() in bases:
         sel_basis = basis.upper()
     else:
-        sel_basis = "CONSOLIDATED" if "CONSOLIDATED" in bases else (bases[0] if bases else None)
+        val_b_row = (
+            db.query(ValuationRun.parameters_json)
+            .filter(ValuationRun.company_id == comp.id, ValuationRun.model_type == "COMPOSITE", ValuationRun.scenario == "BASE")
+            .first()
+        )
+        val_pref_b = parse_params_json(val_b_row[0]).get("basis") if val_b_row else None
+        if val_pref_b and val_pref_b in bases:
+            sel_basis = val_pref_b
+        else:
+            sel_basis = "CONSOLIDATED" if "CONSOLIDATED" in bases else (bases[0] if bases else None)
 
     filtered = [r for r in all_rows if r.basis == sel_basis] if sel_basis else []
     years = sorted({r.fiscal_year for r in filtered})
@@ -387,6 +439,20 @@ def get_company_ratios(
                 "market_price": s.market_price,
                 "price_to_nlaps_passed": s.price_to_nlaps_passed,
                 "purification_factor": s.purification_factor,
+                **classify_shariah_provenance(
+                    ticker=t,
+                    core_business_compliant=bool(s.core_business_compliant),
+                    debt_to_assets=s.debt_to_assets,
+                    debt_screen_passed=s.debt_screen_passed,
+                    non_compliant_investments_ratio=s.non_compliant_investments_ratio,
+                    investments_screen_passed=s.investments_screen_passed,
+                    non_compliant_income_ratio=s.non_compliant_income_ratio,
+                    income_screen_passed=s.income_screen_passed,
+                    illiquid_to_assets_ratio=s.illiquid_to_assets_ratio,
+                    illiquid_screen_passed=s.illiquid_screen_passed,
+                    price_to_nlaps_passed=s.price_to_nlaps_passed,
+                    fiscal_year=s.fiscal_year,
+                ),
             }
             for s in shariah_rows
         ],
@@ -397,6 +463,7 @@ def get_company_ratios(
 def get_shariah_universe(db: Session = Depends(get_db)) -> Dict[str, Any]:
     rows = db.query(Company, Sector).join(Sector, Company.sector_id == Sector.id).order_by(Company.ticker).all()
     items: List[Dict[str, Any]] = []
+    class_counts: Dict[str, int] = {}
     for comp, sec in rows:
         sh = (
             db.query(ShariahScreening)
@@ -404,6 +471,32 @@ def get_shariah_universe(db: Session = Depends(get_db)) -> Dict[str, Any]:
             .order_by(ShariahScreening.fiscal_year.desc())
             .first()
         )
+        prov = (
+            classify_shariah_provenance(
+                ticker=comp.ticker,
+                core_business_compliant=bool(sh.core_business_compliant),
+                debt_to_assets=sh.debt_to_assets,
+                debt_screen_passed=sh.debt_screen_passed,
+                non_compliant_investments_ratio=sh.non_compliant_investments_ratio,
+                investments_screen_passed=sh.investments_screen_passed,
+                non_compliant_income_ratio=sh.non_compliant_income_ratio,
+                income_screen_passed=sh.income_screen_passed,
+                illiquid_to_assets_ratio=sh.illiquid_to_assets_ratio,
+                illiquid_screen_passed=sh.illiquid_screen_passed,
+                price_to_nlaps_passed=sh.price_to_nlaps_passed,
+                fiscal_year=sh.fiscal_year,
+            )
+            if sh
+            else {
+                "compliance_classification": "INSUFFICIENT_DATA",
+                "screen_data_basis": {},
+                "failed_verified_screens": [],
+                "failed_proxy_screens": [],
+                "provenance_note": "No verified financial statements available for Shariah screening.",
+            }
+        )
+        cls_key = prov["compliance_classification"]
+        class_counts[cls_key] = class_counts.get(cls_key, 0) + 1
         items.append({
             "ticker": comp.ticker,
             "name": comp.name,
@@ -423,8 +516,14 @@ def get_shariah_universe(db: Session = Depends(get_db)) -> Dict[str, Any]:
             "market_price": sh.market_price if sh else comp.latest_price_pkr,
             "price_to_nlaps_passed": sh.price_to_nlaps_passed if sh else None,
             "purification_factor": sh.purification_factor if sh else None,
+            **prov,
         })
-    return {"count": len(items), "methodology": load_shariah_methodology(), "companies": items}
+    return {
+        "count": len(items),
+        "methodology": load_shariah_methodology(),
+        "classification_summary": class_counts,
+        "companies": items,
+    }
 
 # --- Valuation ---
 
@@ -530,7 +629,7 @@ def get_company_valuation(ticker: str, db: Session = Depends(get_db)) -> Valuati
             m_upside = r.implied_upside
             excl = None
         else:
-            if reason == "NON_MEANINGFUL_DIVIDEND":
+            if reason in ("NON_MEANINGFUL_DIVIDEND", "UNSUITABLE_LOW_PAYOUT_REINVESTOR"):
                 m_status = "NON_MEANINGFUL_DIVIDEND"
             elif reason == "DISABLED_FOR_SECTOR":
                 m_status = "DISABLED_FOR_SECTOR"
@@ -577,21 +676,23 @@ def get_company_valuation(ticker: str, db: Session = Depends(get_db)) -> Valuati
         else None
     )
 
-    sh_exists = (
-        db.query(ShariahScreening.id)
+    sh_latest = (
+        db.query(ShariahScreening)
         .filter(ShariahScreening.company_id == comp.id)
+        .order_by(ShariahScreening.fiscal_year.desc())
         .first()
-        is not None
     )
     from sqlalchemy import func as _sql_func
     max_mkt_dt = db.query(_sql_func.max(Company.latest_price_date)).scalar()
     tr_eval = evaluate_trade_readiness(
         ticker=t,
         contract=contract,
-        shariah_present=sh_exists,
+        shariah_present=sh_latest is not None,
         latest_price_date=comp.latest_price_date,
         free_float_pct=comp.free_float_pct,
         reference_max_price_date=max_mkt_dt,
+        shariah_compliant=sh_latest.is_compliant if sh_latest else None,
+        db=db,
     )
 
     return ValuationResponse(
@@ -633,6 +734,7 @@ def get_company_valuation(ticker: str, db: Session = Depends(get_db)) -> Valuati
         monte_carlo=base_params.get("monte_carlo"),
         beta_bottom_up=base_params.get("beta_bottom_up"),
         valuation_confidence=base_params.get("valuation_confidence"),
+        macro_provenance=base_params.get("macro_provenance"),
         trade_readiness=tr_eval,
     )
 
@@ -694,16 +796,21 @@ def simulate_valuation(
     mcap = price * shares
 
     wacc = None
+    wacc_sovereign_floor = rf + 0.01
     if not is_bank:
         if kd is None or debt_curr <= 0:
-            wacc = ke
+            wacc = max(ke, wacc_sovereign_floor)
         else:
             ev_d = mcap + debt_curr
             eq_w = mcap / ev_d if ev_d > 0 else 1.0
-            wacc = compute_wacc(ke, float(kd), eq_w, 1.0 - eq_w, eff_tax, sector_code=sec_code)
+            wacc = compute_wacc(ke, float(kd), eq_w, 1.0 - eq_w, eff_tax, sector_code=sec_code, sovereign_floor=wacc_sovereign_floor)
 
     base_fcff = params.get("base_fcff_pkr")
-    div_info = compute_trailing_dps(db, comp.id, price, as_of_year=latest_yr)
+    ttm_eps_sim = (params.get("ttm_metrics") or {}).get("ttm_eps")
+    if ttm_eps_sim is None:
+        pat_sim = facts.get("profit_attributable_owners") or facts.get("profit_after_tax")
+        ttm_eps_sim = (pat_sim / shares) if (pat_sim and shares > 0) else None
+    div_info = compute_trailing_dps(db, comp.id, price, as_of_year=latest_yr, eps_pkr=ttm_eps_sim)
     dps = div_info["trailing_dps"] if div_info["is_meaningful"] else 0.0
     base_weights, disabled_models = get_sector_model_weights(sec_code, tech_ddm_enabled=bool(div_info["is_meaningful"]))
 
@@ -722,6 +829,7 @@ def simulate_valuation(
             sim_models["RESIDUAL_INCOME"] = compute_bank_residual_income(bvps, norm_roe, ke, terminal_growth=tg)
             sim_models["JUSTIFIED_PB"] = compute_justified_pb(bvps, norm_roe, ke, terminal_growth=tg)
     else:
+        cyc_anc = params.get("cyclical_normalization")
         if not params.get("da_scale_anomaly") and base_fcff and base_fcff > 0 and wacc:
             dcf = compute_fcff_dcf(
                 base_fcff=float(base_fcff),
@@ -736,6 +844,7 @@ def simulate_valuation(
                 shares_outstanding=shares,
                 turnover_pkr=turnover_latest,
                 sector_code=sec_code,
+                cyclical_anchors=cyc_anc,
             )
             sim_models["DCF_FCFF"] = dcf
             if dcf.get("status") == "VALID":
@@ -752,13 +861,14 @@ def simulate_valuation(
                     shares_outstanding=shares,
                     turnover_pkr=turnover_latest,
                     sector_code=sec_code,
+                    cyclical_anchors=cyc_anc,
                 )
 
     if "DDM_TWO_STAGE" in base_weights:
         if div_info["is_meaningful"]:
             sim_models["DDM_TWO_STAGE"] = compute_two_stage_ddm(float(dps), g1, tg, ke)
         else:
-            sim_models["DDM_TWO_STAGE"] = {"status": "INVALID", "reason": "NON_MEANINGFUL_DIVIDEND", "intrinsic_value_pkr": None}
+            sim_models["DDM_TWO_STAGE"] = {"status": "INVALID", "reason": div_info.get("reason") or "NON_MEANINGFUL_DIVIDEND", "intrinsic_value_pkr": None}
 
     rel_comp = (params.get("component_models") or {}).get("RELATIVE_MULTIPLES")
     if rel_comp and rel_comp.get("status") == "VALID":
