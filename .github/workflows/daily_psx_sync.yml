@@ -74,7 +74,7 @@ jobs:
           with eng.connect() as conn:
               ver = conn.execute(text("SHOW server_version")).scalar()
           eng.dispose()
-          print(f"POSTGRES_CONNECT_OK target={mask_database_url(url)} version={ver}")
+          print(f"POSTGRES_CONNECT_OK backend=postgresql tls=required version={ver}")
 
           def sha256(p: Path) -> str:
               h = hashlib.sha256()

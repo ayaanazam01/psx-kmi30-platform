@@ -4,7 +4,7 @@ setlocal enabledelayedexpansion
 set "ROOT=C:\FYP2"
 set "LOGDIR=%ROOT%\logs"
 set "LOGFILE=%LOGDIR%\daily_sync.log"
-set "PYEXE=C:\Users\Ayaan Azam\AppData\Local\Python\pythoncore-3.15-64\python.exe"
+set "PYEXE=%LOCALAPPDATA%\Python\pythoncore-3.15-64\python.exe"
 
 if not exist "%LOGDIR%" mkdir "%LOGDIR%"
 

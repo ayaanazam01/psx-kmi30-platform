@@ -30,6 +30,8 @@ wheels/
 *.db-shm
 *.sqlite
 *.sqlite3
+*.dump
+*.bak
 
 # Node / Frontend
 node_modules/
@@ -67,12 +69,16 @@ htmlcov/
 frontend/.vercel/
 
 # Large Raw PDFs, OCR, Extraction & Processing Artifacts
+*.pdf
+*.zip
+*.tar
+*.tar.gz
+*.7z
 FINANCIAL DATASET/
 data/raw/metadata/*.html
 Reports/
 Reports_Quarterly/
 /ocr/
-*.zip
 psx_kmi30_2018plus*/
 /manifest.csv
 data/raw/reports/
@@ -86,4 +92,3 @@ data/quarantine/
 data/staged/
 release_artifacts/
 .vercel
-.env*

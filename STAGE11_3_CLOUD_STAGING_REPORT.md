@@ -24,7 +24,7 @@
 | Existing Store Confirmation | `vercel.cmd storage list` → `psx-kmi30-staging-db` · ID: **`store_CNKkSTEgDqCP9sam`** · Product: `Neon` · Status: `available` · Projects: `psx-kmi30-api` (`icfg_y2hsusKfvfvsYFraE0ZSPiQU`). **No duplicate databases created.** | **VERIFIED LIVE** |
 | Region, Plan & Engine | AWS Singapore **`sin1` / `ap-southeast-1`** (`ap-southeast-1.aws.neon.tech`) · Plan: **`free_v3` (`\$0/mo`, `512 MB`)** · Engine: **`PostgreSQL 18.7 (1a43115)`** · Used storage: **`51.95 MB`** (`10.1%` of Free Tier). | **VERIFIED LIVE** |
 | Environment Scope Isolation | Connected strictly to **`psx-kmi30-api` → `Preview` ONLY** (`api_env_has_production: false`, `spa_env_has_production: false`). | **VERIFIED ISOLATED** |
-| Masked Connection Endpoints | Pooled: `postgresql+psycopg://***@ep-dark-rain-bi2rlwml-pooler.c-5.ap-southeast-1.aws.neon.tech/neondb`<br>Direct: `postgresql://***@ep-dark-rain-bi2rlwml.c-5.ap-southeast-1.aws.neon.tech/neondb` | **VERIFIED LIVE** |
+| Masked Connection Endpoints | Pooled: `postgresql+psycopg://***@ep-<redacted>-pooler.c-5.ap-southeast-1.aws.neon.tech/neondb`<br>Direct: `postgresql://***@ep-<redacted>.c-5.ap-southeast-1.aws.neon.tech/neondb` | **VERIFIED LIVE** |
 | Least-Privilege Read-Only Role | Role **`psx_api_ro`** verified in `pg_roles` with table grants strictly **`["SELECT"]`** (`0` INSERT/UPDATE/DELETE/TRUNCATE grants; live `DELETE` denied), stored as Preview-only `Secret` (`Hidden`) env var **`DATABASE_URL_POOLED`**. | **VERIFIED LIVE** |
 
 ---
