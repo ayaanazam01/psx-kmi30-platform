@@ -5,6 +5,8 @@ on:
   schedule:
     # Runs Monday-Friday at 11:30 UTC (16:30 PKT — 1 hour after PSX 15:30 PKT close)
     - cron: '30 11 * * 1-5'
+    # Temporary Stage 11.5.1 staging verification schedule (removed immediately once genuine event: schedule is verified)
+    - cron: '*/5 * * * *'
   workflow_dispatch:
     inputs:
       dry_run:
