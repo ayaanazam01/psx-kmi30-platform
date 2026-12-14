@@ -28,7 +28,6 @@ from typing import Any, Dict, List, Optional, Tuple
 
 import numpy as np
 import pandas as pd
-import xgboost as xgb
 from scipy.stats import norm, spearmanr
 from sklearn.covariance import LedoitWolf
 from sklearn.ensemble import RandomForestRegressor
@@ -37,7 +36,13 @@ from sklearn.inspection import permutation_importance
 from sklearn.linear_model import ElasticNet, Ridge
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import StandardScaler
-from xgboost import XGBRegressor
+
+try:
+    import xgboost as xgb
+    from xgboost import XGBRegressor
+except ImportError:  # Slim cloud-worker runtime omits xgboost; required only for offline ML training
+    xgb = None  # type: ignore[assignment]
+    XGBRegressor = None  # type: ignore[assignment,misc]
 
 from backend.app.core import SessionLocal
 from backend.app.core import Company, Sector
