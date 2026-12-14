@@ -490,11 +490,45 @@ def _to_libpq_dsn(url: str) -> str:
     return url.replace("postgresql+psycopg://", "postgresql://").replace("postgresql+psycopg2://", "postgresql://")
 
 
+def _libpq_env(url: str) -> Dict[str, str]:
+    """Build libpq environment variables without placing credentials on the CLI."""
+    from urllib.parse import parse_qs, unquote, urlparse
+
+    dsn = _to_libpq_dsn(normalize_database_url(url, enforce_tls=False))
+    parsed = urlparse(dsn)
+    env = os.environ.copy()
+    if parsed.hostname:
+        env["PGHOST"] = parsed.hostname
+    if parsed.port:
+        env["PGPORT"] = str(parsed.port)
+    if parsed.username:
+        env["PGUSER"] = unquote(parsed.username)
+    if parsed.password:
+        env["PGPASSWORD"] = unquote(parsed.password)
+    db_name = (parsed.path or "").lstrip("/")
+    if db_name:
+        env["PGDATABASE"] = unquote(db_name)
+    qs = parse_qs(parsed.query)
+    if qs.get("sslmode"):
+        env["PGSSLMODE"] = qs["sslmode"][0]
+    return env
+
+
 def cmd_backup_pg(target_url: str, out_path: Path, pg_bin_dir: Optional[Path] = None) -> Dict[str, Any]:
     pg_dump = str((pg_bin_dir / "pg_dump.exe") if pg_bin_dir else (shutil.which("pg_dump") or "pg_dump"))
     out_path.parent.mkdir(parents=True, exist_ok=True)
-    dsn = _to_libpq_dsn(normalize_database_url(target_url, enforce_tls=False))
-    subprocess.run([pg_dump, "--format=custom", "--no-owner", "--no-privileges", "-f", str(out_path), dsn], check=True)
+    env = _libpq_env(target_url)
+    proc = subprocess.run(
+        [pg_dump, "--format=custom", "--no-owner", "--no-privileges", "-f", str(out_path)],
+        env=env,
+        capture_output=True,
+        text=True,
+    )
+    if proc.returncode != 0:
+        raise RuntimeError(
+            f"pg_dump failed for {mask_database_url(target_url)} (exit {proc.returncode}): "
+            f"{(proc.stderr or proc.stdout or '').strip()}"
+        )
     sha = _file_sha256(out_path)
     res = {"backup_file": str(out_path), "bytes": out_path.stat().st_size, "sha256": sha}
     print(json.dumps(res, indent=2))
@@ -503,11 +537,19 @@ def cmd_backup_pg(target_url: str, out_path: Path, pg_bin_dir: Optional[Path] = 
 
 def cmd_restore_pg(target_url: str, in_path: Path, pg_bin_dir: Optional[Path] = None) -> Dict[str, Any]:
     pg_restore = str((pg_bin_dir / "pg_restore.exe") if pg_bin_dir else (shutil.which("pg_restore") or "pg_restore"))
-    dsn = _to_libpq_dsn(normalize_database_url(target_url, enforce_tls=False))
-    subprocess.run(
-        [pg_restore, "--clean", "--if-exists", "--no-owner", "--no-privileges", "-d", dsn, str(in_path)],
-        check=True,
+    env = _libpq_env(target_url)
+    dbname = env.get("PGDATABASE", "postgres")
+    proc = subprocess.run(
+        [pg_restore, "--clean", "--if-exists", "--no-owner", "--no-privileges", "-d", dbname, str(in_path)],
+        env=env,
+        capture_output=True,
+        text=True,
     )
+    if proc.returncode != 0:
+        raise RuntimeError(
+            f"pg_restore failed for {mask_database_url(target_url)} (exit {proc.returncode}): "
+            f"{(proc.stderr or proc.stdout or '').strip()}"
+        )
     eng = create_engine(normalize_database_url(target_url, enforce_tls=False))
     with eng.connect() as conn:
         comps = int(conn.execute(text("SELECT COUNT(*) FROM companies")).scalar() or 0)
