@@ -1295,17 +1295,18 @@ def _build_facts_by_year_and_basis(
         )
     )
     ref_scale_by_basis_yr: Dict[Tuple[str, int], float] = {}
+    valid_stmt_ids = [st.id for st in stmts if (st.validation_status or "").upper() != "REJECTED"]
+    items_by_stmt: Dict[int, List[FinancialLineItem]] = defaultdict(list)
+    if valid_stmt_ids:
+        for li in db.query(FinancialLineItem).filter(FinancialLineItem.statement_id.in_(valid_stmt_ids)).all():
+            items_by_stmt[li.statement_id].append(li)
     for st in stmts:
         st_status = (st.validation_status or "").upper()
         # Hard Accounting Gate: NEVER compute ratios or Shariah screens from REJECTED statements
         if st_status == "REJECTED":
             continue
         st_rank = status_rank.get(st_status, 0)
-        items = (
-            db.query(FinancialLineItem)
-            .filter(FinancialLineItem.statement_id == st.id)
-            .all()
-        )
+        items = items_by_stmt.get(st.id, [])
         if not _passes_scale_sanity(st, items, mcap):
             continue
         st_scale = float(st.reporting_scale or 1000.0)
@@ -1399,18 +1400,13 @@ def run_fundamentals_persistence(tickers: Optional[List[str]] = None) -> Dict[st
             q = q.filter(Company.ticker.in_([t.upper() for t in tickers]))
         company_rows = q.order_by(Company.ticker).all()
 
-        if not tickers:
-            db.query(FundamentalMetric).delete()
-            db.query(ShariahScreening).delete()
-            db.commit()
-        else:
-            cids = [c.id for c, _ in company_rows]
-            db.query(FundamentalMetric).filter(FundamentalMetric.company_id.in_(cids)).delete(synchronize_session=False)
-            db.query(ShariahScreening).filter(ShariahScreening.company_id.in_(cids)).delete(synchronize_session=False)
-            db.commit()
+        from sqlalchemy import insert as sa_insert
 
+        now_utc = dt.datetime.now(dt.timezone.utc).replace(tzinfo=None)
         metrics_count = 0
         shariah_count = 0
+        metric_dicts: List[Dict[str, Any]] = []
+        shariah_dicts: List[Dict[str, Any]] = []
         summary_companies: List[Dict[str, Any]] = []
 
         for company, sector in company_rows:
@@ -1515,43 +1511,46 @@ def run_fundamentals_persistence(tickers: Optional[List[str]] = None) -> Dict[st
                         ),
                     ]
 
+                    prov_json = json.dumps(provenance)
                     for m in metric_objs:
-                        db.add(
-                            FundamentalMetric(
-                                company_id=company.id,
-                                fiscal_year=yr,
-                                basis=basis,
-                                category=m.category,
-                                metric_code=m.metric_code,
-                                metric_name=m.metric_name,
-                                value=m.value,
-                                unit=m.unit,
-                                formula=m.formula,
-                                inputs_json=json.dumps(m.inputs),
-                                is_applicable=m.is_applicable,
-                                status_reason=m.status_reason,
-                                source_provenance_json=json.dumps(provenance),
-                            )
+                        metric_dicts.append(
+                            {
+                                "company_id": company.id,
+                                "fiscal_year": yr,
+                                "basis": basis,
+                                "category": m.category,
+                                "metric_code": m.metric_code,
+                                "metric_name": m.metric_name,
+                                "value": m.value,
+                                "unit": m.unit,
+                                "formula": m.formula,
+                                "inputs_json": json.dumps(m.inputs),
+                                "is_applicable": m.is_applicable,
+                                "status_reason": m.status_reason,
+                                "source_provenance_json": prov_json,
+                                "created_at": now_utc,
+                            }
                         )
                         metrics_count += 1
 
                     for f_code, f_name, f_val, f_unit, f_formula, f_inputs, f_app, f_reason in forensic_rows:
-                        db.add(
-                            FundamentalMetric(
-                                company_id=company.id,
-                                fiscal_year=yr,
-                                basis=basis,
-                                category="FORENSIC",
-                                metric_code=f_code,
-                                metric_name=f_name,
-                                value=f_val,
-                                unit=f_unit,
-                                formula=f_formula,
-                                inputs_json=json.dumps(f_inputs),
-                                is_applicable=f_app,
-                                status_reason=f_reason,
-                                source_provenance_json=json.dumps(provenance),
-                            )
+                        metric_dicts.append(
+                            {
+                                "company_id": company.id,
+                                "fiscal_year": yr,
+                                "basis": basis,
+                                "category": "FORENSIC",
+                                "metric_code": f_code,
+                                "metric_name": f_name,
+                                "value": f_val,
+                                "unit": f_unit,
+                                "formula": f_formula,
+                                "inputs_json": json.dumps(f_inputs),
+                                "is_applicable": f_app,
+                                "status_reason": f_reason,
+                                "source_provenance_json": prov_json,
+                                "created_at": now_utc,
+                            }
                         )
                         metrics_count += 1
 
@@ -1583,32 +1582,33 @@ def run_fundamentals_persistence(tickers: Optional[List[str]] = None) -> Dict[st
                                 )
                         if sh_eval is not None:
                             as_of = year_map[yr]["period_end"] or dt.date(yr, 6, 30)
-                            sh_row = ShariahScreening(
-                                company_id=company.id,
-                                as_of_date=as_of,
-                                fiscal_year=yr,
-                                is_compliant=sh_eval.is_compliant,
-                                core_business_compliant=sh_eval.core_business_compliant,
-                                interest_bearing_debt_pkr=sh_eval.interest_bearing_debt_pkr,
-                                total_assets_pkr=sh_eval.total_assets_pkr,
-                                debt_to_assets=sh_eval.debt_to_assets,
-                                debt_screen_passed=sh_eval.debt_screen_passed,
-                                non_compliant_investments_pkr=sh_eval.non_compliant_investments_pkr,
-                                non_compliant_investments_ratio=sh_eval.non_compliant_investments_ratio,
-                                investments_screen_passed=sh_eval.investments_screen_passed,
-                                non_compliant_income_pkr=sh_eval.non_compliant_income_pkr,
-                                gross_revenue_pkr=sh_eval.gross_revenue_pkr,
-                                non_compliant_income_ratio=sh_eval.non_compliant_income_ratio,
-                                income_screen_passed=sh_eval.income_screen_passed,
-                                illiquid_assets_pkr=sh_eval.illiquid_assets_pkr,
-                                illiquid_to_assets_ratio=sh_eval.illiquid_to_assets_ratio,
-                                illiquid_screen_passed=sh_eval.illiquid_screen_passed,
-                                net_liquid_assets_per_share=sh_eval.net_liquid_assets_per_share,
-                                market_price=sh_eval.market_price,
-                                price_to_nlaps_passed=sh_eval.price_to_nlaps_passed,
-                                purification_factor=sh_eval.purification_factor,
+                            shariah_dicts.append(
+                                {
+                                    "company_id": company.id,
+                                    "as_of_date": as_of,
+                                    "fiscal_year": yr,
+                                    "is_compliant": sh_eval.is_compliant,
+                                    "core_business_compliant": sh_eval.core_business_compliant,
+                                    "interest_bearing_debt_pkr": sh_eval.interest_bearing_debt_pkr,
+                                    "total_assets_pkr": sh_eval.total_assets_pkr,
+                                    "debt_to_assets": sh_eval.debt_to_assets,
+                                    "debt_screen_passed": sh_eval.debt_screen_passed,
+                                    "non_compliant_investments_pkr": sh_eval.non_compliant_investments_pkr,
+                                    "non_compliant_investments_ratio": sh_eval.non_compliant_investments_ratio,
+                                    "investments_screen_passed": sh_eval.investments_screen_passed,
+                                    "non_compliant_income_pkr": sh_eval.non_compliant_income_pkr,
+                                    "gross_revenue_pkr": sh_eval.gross_revenue_pkr,
+                                    "non_compliant_income_ratio": sh_eval.non_compliant_income_ratio,
+                                    "income_screen_passed": sh_eval.income_screen_passed,
+                                    "illiquid_assets_pkr": sh_eval.illiquid_assets_pkr,
+                                    "illiquid_to_assets_ratio": sh_eval.illiquid_to_assets_ratio,
+                                    "illiquid_screen_passed": sh_eval.illiquid_screen_passed,
+                                    "net_liquid_assets_per_share": sh_eval.net_liquid_assets_per_share,
+                                    "market_price": sh_eval.market_price,
+                                    "price_to_nlaps_passed": sh_eval.price_to_nlaps_passed,
+                                    "purification_factor": sh_eval.purification_factor,
+                                }
                             )
-                            db.add(sh_row)
                             shariah_count += 1
                             company_latest_shariah = {
                                 "fiscal_year": yr,
@@ -1617,7 +1617,6 @@ def run_fundamentals_persistence(tickers: Optional[List[str]] = None) -> Dict[st
                                 "purification_factor": sh_eval.purification_factor,
                             }
 
-            db.commit()
             summary_companies.append(
                 {
                     "ticker": company.ticker,
@@ -1626,6 +1625,21 @@ def run_fundamentals_persistence(tickers: Optional[List[str]] = None) -> Dict[st
                     "latest_shariah": company_latest_shariah,
                 }
             )
+
+        # Atomic delete + bulk insert of all computed metrics & Shariah screenings inside one short transaction
+        if not tickers:
+            db.query(FundamentalMetric).delete()
+            db.query(ShariahScreening).delete()
+        else:
+            cids = [c.id for c, _ in company_rows]
+            db.query(FundamentalMetric).filter(FundamentalMetric.company_id.in_(cids)).delete(synchronize_session=False)
+            db.query(ShariahScreening).filter(ShariahScreening.company_id.in_(cids)).delete(synchronize_session=False)
+        db.flush()
+        for i in range(0, len(metric_dicts), 1000):
+            db.execute(sa_insert(FundamentalMetric), metric_dicts[i : i + 1000])
+        if shariah_dicts:
+            db.execute(sa_insert(ShariahScreening), shariah_dicts)
+        db.commit()
 
         out = {
             "generated_at_utc": dt.datetime.now(dt.timezone.utc).isoformat(),
@@ -1817,8 +1831,13 @@ def compute_company_ttm_snapshot(
 
     # Index verified statements by (basis, period_key, fiscal_year) -> combined facts & types
     buckets: Dict[Tuple[str, str, int], Dict[str, Any]] = {}
+    ttm_stmt_ids = [st.id for st in all_stmts]
+    ttm_items_by_stmt: Dict[int, List[FinancialLineItem]] = defaultdict(list)
+    if ttm_stmt_ids:
+        for li in db.query(FinancialLineItem).filter(FinancialLineItem.statement_id.in_(ttm_stmt_ids)).all():
+            ttm_items_by_stmt[li.statement_id].append(li)
     for st in all_stmts:
-        items = db.query(FinancialLineItem).filter(FinancialLineItem.statement_id == st.id).all()
+        items = ttm_items_by_stmt.get(st.id, [])
         if not _passes_scale_sanity(st, items, mcap):
             continue
         p_norm = "ANNUAL" if st.period_type in ANNUAL_PERIOD_TYPES else st.period_type.upper()

@@ -284,7 +284,7 @@ def run_quant_scoring() -> Dict[str, Any]:
         as_of = dt.date.today()
 
         db.query(FactorScore).delete()
-        db.commit()
+        db.flush()
 
         out_rows: List[Dict[str, Any]] = []
         for idx, item in enumerate(scored, start=1):

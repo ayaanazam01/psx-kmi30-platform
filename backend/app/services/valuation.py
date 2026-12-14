@@ -208,8 +208,14 @@ def get_verified_company_history_with_meta(
     ref_scale_by_basis_yr: Dict[Tuple[str, int], float] = {}
     pending_cf: List[Tuple[FinancialStatement, List[FinancialLineItem]]] = []
 
+    ver_stmt_ids = [st.id for st in verified_stmts]
+    ver_items_by_stmt: Dict[int, List[FinancialLineItem]] = {}
+    if ver_stmt_ids:
+        for li in db.query(FinancialLineItem).filter(FinancialLineItem.statement_id.in_(ver_stmt_ids)).all():
+            ver_items_by_stmt.setdefault(li.statement_id, []).append(li)
+
     for st in verified_stmts:
-        items = db.query(FinancialLineItem).filter(FinancialLineItem.statement_id == st.id).all()
+        items = ver_items_by_stmt.get(st.id, [])
         if st.statement_type == "CF":
             pending_cf.append((st, items))
             continue
@@ -1701,7 +1707,7 @@ def run_valuation_pipeline(tickers: Optional[List[str]] = None) -> Dict[str, Any
             db.query(ValuationRun).delete()
         elif target_cids:
             db.query(ValuationRun).filter(ValuationRun.company_id.in_(target_cids)).delete(synchronize_session=False)
-        db.commit()
+        db.flush()
 
         summary_list: List[Dict[str, Any]] = []
 
