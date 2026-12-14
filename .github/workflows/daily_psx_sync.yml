@@ -1,5 +1,6 @@
 name: PSX Cloud PostgreSQL Sync & Research Refresh Worker
 
+# Automated post-close PSX price sync, PUCARS filing monitor, and Neon PostgreSQL analytics refresh
 on:
   schedule:
     # Runs Monday-Friday at 11:30 UTC (16:30 PKT — 1 hour after PSX 15:30 PKT close)
