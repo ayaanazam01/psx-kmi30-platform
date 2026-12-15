@@ -1,5 +1,16 @@
 import { describe, expect, it } from 'vitest';
 import {
+  BrowserRouter,
+  Link,
+  NavLink,
+  Navigate,
+  Route,
+  Routes,
+  matchPath,
+  useNavigate,
+  useParams,
+} from 'react-router-dom';
+import {
   classificationBadge,
   classificationLabel,
   fmtNum,
@@ -98,5 +109,20 @@ describe('PSX KMI-30 Frontend Formatters & Classification Helpers', () => {
     expect(classificationLabel('Potentially Overvalued')).toBe('Potentially Overvalued');
     expect(classificationLabel('Approximately Fairly Valued')).toBe('Approximately Fairly Valued');
     expect(classificationBadge('Approximately Fairly Valued')).toContain('sky');
+  });
+
+  it('maintains react-router-dom v7 API compatibility and safe trailing-slash path matching', () => {
+    expect(BrowserRouter).toBeDefined();
+    expect(Routes).toBeDefined();
+    expect(Route).toBeDefined();
+    expect(Navigate).toBeDefined();
+    expect(NavLink).toBeDefined();
+    expect(Link).toBeDefined();
+    expect(useNavigate).toBeDefined();
+    expect(useParams).toBeDefined();
+
+    expect(matchPath('/valuation/:ticker', '/valuation/PSO')?.params.ticker).toBe('PSO');
+    expect(matchPath('/financials/:ticker', '/financials/LUCK/')?.params.ticker).toBe('LUCK');
+    expect(matchPath('/valuation/:ticker', '/valuation/' + '/'.repeat(2000))).toBeNull();
   });
 });

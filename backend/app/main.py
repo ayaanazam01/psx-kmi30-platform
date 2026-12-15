@@ -23,9 +23,9 @@ from backend.app.core import (
     Sector,
     SessionLocal,
     _db_url,
+    get_allowed_cors_origins,
     get_db,
     load_pipeline_artifact,
-    mask_database_url,
     settings,
 )
 from backend.app.api import fundamentals_and_valuation, market_and_research
@@ -170,11 +170,11 @@ app = FastAPI(
     redoc_url="/redoc",
 )
 
-# CORS (stateless public research API — credentials disabled, strict project-scoped origin regex)
+# CORS (stateless public research API — credentials disabled, explicit allowlist only; no wildcard/broad regex)
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=settings.BACKEND_CORS_ORIGINS,
-    allow_origin_regex=settings.BACKEND_CORS_ORIGIN_REGEX,
+    allow_origins=get_allowed_cors_origins(),
+    allow_origin_regex=None,
     allow_credentials=False,
     allow_methods=["GET", "POST", "OPTIONS"],
     allow_headers=["Content-Type", "Accept", "X-Requested-With"],
@@ -414,12 +414,26 @@ def system_status(db: Session = Depends(get_db)):
     except Exception:
         artifact_keys = []
 
+    db_server_version = None
+    try:
+        if DB_BACKEND == "postgresql":
+            ver_row = db.execute(text("SHOW server_version")).fetchone()
+            db_server_version = str(ver_row[0]).split()[0] if ver_row else None
+        else:
+            ver_row = db.execute(text("SELECT sqlite_version()")).fetchone()
+            db_server_version = str(ver_row[0]) if ver_row else None
+    except Exception:
+        db_server_version = None
+
     return {
         "app_name": settings.APP_NAME,
         "environment": settings.ENVIRONMENT,
+        "service_health": "online",
+        "database_status": "healthy",
         "db_backend": DB_BACKEND,
+        "db_server_version": db_server_version,
         "db_pool_mode": DB_POOL_MODE,
-        "database_url": mask_database_url(_db_url),
+        "db_tls_enforced": bool(DB_BACKEND == "postgresql" and "sslmode=require" in (_db_url or "").lower()),
         "companies_registered": companies_count,
         "sectors_registered": sectors_count,
         "financial_statements_count": statements_count,

@@ -1384,7 +1384,18 @@ def test_stage10_security_cors_rate_limiting_shariah_and_live_monitor_health():
         assert r_h["live_monitor"]["tickers_succeeded"] == 30
         r_sys = client.get("/api/v1/system/status").json()
         assert r_sys["rate_limiting"]["enabled"] is True
-        assert r_sys["live_monitor"]["dual_source_matches_within_2pct"] == 30
+        lm = r_sys["live_monitor"]
+        assert lm["tickers_targeted"] == 30
+        assert lm["tickers_succeeded"] == 30
+        assert lm["tickers_failed"] == 0
+        # Every synced ticker must be either a clean fresh-day insert or an idempotent verified duplicate
+        assert (lm["new_prices_inserted"] + lm["duplicates_prevented"]) == 30
+        # All same-day compared quotes must agree within 2% (0 genuine discrepancies)
+        assert lm["dual_source_matches_within_2pct"] == lm["duplicates_prevented"]
+        assert not any(
+            a.get("code") == "DUAL_SOURCE_PRICE_DISCREPANCY"
+            for a in (r_sys.get("live_monitor_alerts") or [])
+        )
 
         # 5. Readiness vs Valuation Stance vs Investment Recommendation strictly separated
         r_ffl = client.get("/api/v1/valuation/FFL").json()
@@ -1452,11 +1463,14 @@ def test_stage11_2_postgres_url_pooling_masking_and_fallback_guard(monkeypatch):
     assert is_postgres_url(norm) is True
     assert is_pooled_postgres_url(norm) is True
 
-    # 2. Credential masking never leaks password
+    # 2. Credential & hostname masking never leaks password, username, host, or connection params
     masked = mask_database_url(norm)
     assert "SuperSecretPw123" not in masked
     assert "neondb_owner" not in masked
-    assert "ep-cool-pooler.ap-southeast-1.aws.neon.tech/neondb" in masked
+    assert "ep-cool-pooler" not in masked
+    assert "neon.tech" not in masked
+    assert "sslmode" not in masked
+    assert masked == "postgresql+psycopg://***@<redacted>"
 
     # 3. Localhost PG does not force sslmode=require
     local_norm = normalize_database_url("postgresql://user:pw@127.0.0.1:55432/testdb")
@@ -1540,4 +1554,457 @@ def test_stage11_2_cloud_worker_locking_recovery_and_db_artifacts():
         invalidate_artifact_cache()
         db.close()
         eng.dispose()
+
+
+def test_stage12_1_b2_system_status_redaction_and_explicit_cors(monkeypatch):
+    """Stage 12.1 B2: Verify /api/v1/system/status leaks zero DB URL/host/user/params and CORS enforces strict explicit allowlist."""
+    import json
+    from backend.app.core import ROOT_DIR, get_allowed_cors_origins, mask_database_url
+    from backend.app.main import reset_rate_limiter
+
+    reset_rate_limiter()
+    try:
+        # 1. /api/v1/system/status preserves operational telemetry and NEVER reveals URL/host/username/password/params
+        r_sys = client.get("/api/v1/system/status")
+        assert r_sys.status_code == 200
+        body = r_sys.json()
+        assert "database_url" not in body
+        assert body["service_health"] == "online"
+        assert body["database_status"] == "healthy"
+        assert body["db_backend"] in ("sqlite", "postgresql")
+        assert body["db_server_version"] is not None
+        raw_txt = r_sys.text.lower()
+        for forbidden in ("neon.tech", "neondb_owner", "postgresql://", "postgresql+psycopg://", "sslmode=", "password="):
+            assert forbidden not in raw_txt
+
+        # Verify mask_database_url redacts host, username, password, port, and params
+        sample_url = "postgresql+psycopg://app_user:TopSecret99@ep-sample-pooler.ap-southeast-1.aws.neon.tech:5432/neondb?sslmode=require&options=x"
+        masked = mask_database_url(sample_url)
+        for forbidden in ("app_user", "TopSecret99", "ep-sample-pooler", "neon.tech", "5432", "sslmode", "options"):
+            assert forbidden not in masked
+        assert masked == "postgresql+psycopg://***@<redacted>"
+
+        # 2. Explicit allowed origins (canonical prod, deliberate legacy prod alias, configured staging preview, localhost)
+        allowed_origins = [
+            "https://psx-kmi30.vercel.app",
+            "https://undervalued-stock-prediction.vercel.app",
+            "https://psx-kmi30-1esit4xyv-ranaayaanazam2005-1245.vercel.app",
+            "http://localhost:5173",
+        ]
+        for origin in allowed_origins:
+            r = client.get("/api/v1/market/macro", headers={"Origin": origin})
+            assert r.status_code == 200
+            assert r.headers.get("access-control-allow-origin") == origin
+            assert r.headers.get("access-control-allow-credentials") is None
+
+            # Preflight OPTIONS check
+            pre = client.options(
+                "/api/v1/valuation/LUCK/simulate",
+                headers={
+                    "Origin": origin,
+                    "Access-Control-Request-Method": "POST",
+                    "Access-Control-Request-Headers": "Content-Type",
+                },
+            )
+            assert pre.status_code == 200
+            assert pre.headers.get("access-control-allow-origin") == origin
+            assert "POST" in (pre.headers.get("access-control-allow-methods") or "")
+            assert pre.headers.get("access-control-allow-credentials") is None
+
+        # 3. Unapproved third-party Vercel origins (including psx-kmi30-* spoofs!) are strictly rejected
+        rejected_origins = [
+            "https://evil-attacker.vercel.app",
+            "https://psx-kmi30-evil.vercel.app",
+            "https://psx-kmi30-attacker-999.vercel.app",
+            "https://undervalued-stock-prediction-evil.vercel.app",
+            "https://psx-kmi30.vercel.app.evil.com",
+        ]
+        for origin in rejected_origins:
+            r = client.get("/api/v1/market/macro", headers={"Origin": origin})
+            assert r.status_code == 200
+            assert r.headers.get("access-control-allow-origin") is None
+
+            pre = client.options(
+                "/api/v1/market/macro",
+                headers={
+                    "Origin": origin,
+                    "Access-Control-Request-Method": "GET",
+                },
+            )
+            assert pre.headers.get("access-control-allow-origin") is None
+
+        # 4. CORS_ALLOWED_ORIGINS env helper merges explicit HTTPS origins and rejects wildcards / insecure non-local HTTP
+        monkeypatch.setenv(
+            "CORS_ALLOWED_ORIGINS",
+            "https://psx-kmi30-preview2.vercel.app, *, https://*.vercel.app, http://evil.example.com, https://psx-kmi30.vercel.app/",
+        )
+        merged = get_allowed_cors_origins()
+        assert "https://psx-kmi30-preview2.vercel.app" in merged
+        assert not any("*" in o for o in merged)
+        assert "http://evil.example.com" not in merged
+        assert merged.count("https://psx-kmi30.vercel.app") == 1
+
+        # 5. frontend/vercel.json applies strict Production CSP to both canonical and legacy Production aliases
+        fe_vj = json.loads((ROOT_DIR / "frontend" / "vercel.json").read_text(encoding="utf-8"))
+        prod_hosts = {
+            cond["value"]
+            for rule in fe_vj["headers"]
+            for cond in rule.get("has", [])
+            if cond.get("type") == "host"
+        }
+        assert "psx-kmi30.vercel.app" in prod_hosts
+        assert "undervalued-stock-prediction.vercel.app" in prod_hosts
+    finally:
+        reset_rate_limiter()
+
+
+def test_stage12_1_b5_pg_advisory_lock_direct_pgbouncer_recovery_and_cleanup(monkeypatch, caplog):
+    """Stage 12.1 B5: Verify dedicated direct PG advisory locking, PgBouncer-safe fallback, contention, connection loss recovery, and cleanup on exception/cancellation."""
+    import datetime as dt
+    import logging
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import sessionmaker
+    from backend.app.core import Base, PipelineLock, PipelineRun
+    import backend.app.services.cloud_worker as cw
+
+    caplog.set_level(logging.INFO)
+
+    # Shared lock state simulating PostgreSQL server-side advisory lock registry across direct connections
+    pg_lock_state = {"held_by": None, "connections": [], "sql_log": [], "xact_locks": 0}
+
+    class FakeScalar:
+        def __init__(self, val):
+            self._val = val
+
+        def scalar(self):
+            return self._val
+
+    class FakeDirectConn:
+        def __init__(self, cid: int, *, fail_ping: bool = False):
+            self.cid = cid
+            self.closed = False
+            self.fail_ping = fail_ping
+            self.isolation_level = None
+            self.unlock_called = False
+
+        def execution_options(self, **kwargs):
+            self.isolation_level = kwargs.get("isolation_level")
+            return self
+
+        def execute(self, stmt, params=None):
+            sql = str(stmt)
+            pg_lock_state["sql_log"].append((self.cid, sql))
+            if self.closed:
+                raise RuntimeError("connection already closed")
+            if "SELECT 1" in sql:
+                if self.fail_ping:
+                    raise ConnectionResetError("Simulated TCP connection drop")
+                return FakeScalar(1)
+            if "pg_try_advisory_lock" in sql:
+                if pg_lock_state["held_by"] is None:
+                    pg_lock_state["held_by"] = self.cid
+                    return FakeScalar(True)
+                return FakeScalar(False)
+            if "pg_advisory_unlock" in sql:
+                self.unlock_called = True
+                if pg_lock_state["held_by"] == self.cid:
+                    pg_lock_state["held_by"] = None
+                    return FakeScalar(True)
+                return FakeScalar(False)
+            return FakeScalar(None)
+
+        def close(self):
+            self.closed = True
+            if pg_lock_state["held_by"] == self.cid:
+                pg_lock_state["held_by"] = None
+
+    class FakeDirectEngine:
+        def __init__(self, url: str):
+            self.url = url
+            self.disposed = False
+
+        def connect(self):
+            cid = len(pg_lock_state["connections"]) + 1
+            conn = FakeDirectConn(cid)
+            pg_lock_state["connections"].append((self, conn))
+            return conn
+
+        def dispose(self):
+            self.disposed = True
+
+    class PgDialectSessionProxy:
+        """Wraps a real in-memory SQLite Session while presenting PostgreSQL dialect & intercepting xact advisory locks."""
+
+        def __init__(self, real_db, url_str: str):
+            self._real = real_db
+            self._url_str = url_str
+
+        def get_bind(self):
+            class _FakeUrl:
+                def __init__(self, s):
+                    self._s = s
+
+                def render_as_string(self, hide_password=False):
+                    return self._s
+
+            class _FakeBind:
+                class dialect:
+                    name = "postgresql"
+
+                def __init__(self, s):
+                    self.url = _FakeUrl(s)
+
+            return _FakeBind(self._url_str)
+
+        def execute(self, stmt, params=None):
+            sql = str(stmt)
+            if "pg_try_advisory_xact_lock" in sql:
+                pg_lock_state["xact_locks"] += 1
+                pg_lock_state["sql_log"].append((0, sql))
+                return FakeScalar(True)
+            if "pg_try_advisory_lock" in sql:
+                raise AssertionError("Session-level pg_try_advisory_lock MUST NEVER run on pooled session!")
+            return self._real.execute(stmt, params or {})
+
+        def query(self, *args, **kwargs):
+            q = self._real.query(*args, **kwargs)
+            # SQLite ignores FOR UPDATE; keep compatibility transparently
+            orig_wfu = q.with_for_update
+            q.with_for_update = lambda *a, **kw: q
+            return q
+
+        def __getattr__(self, name):
+            return getattr(self._real, name)
+
+    eng = create_engine("sqlite:///:memory:", connect_args={"check_same_thread": False})
+    Base.metadata.create_all(eng)
+    Sess = sessionmaker(bind=eng)
+    real_db = Sess()
+
+    pooled_url = "postgresql+psycopg://neondb_owner:VerySecretPass123@ep-test-pooler.ap-southeast-1.aws.neon.tech/neondb?sslmode=require"
+    direct_url = "postgresql+psycopg://neondb_owner:VerySecretPass123@ep-test.ap-southeast-1.aws.neon.tech/neondb?sslmode=require"
+
+    monkeypatch.setattr(cw, "_create_direct_advisory_engine", lambda u: FakeDirectEngine(u))
+    monkeypatch.setenv("DATABASE_URL", pooled_url)
+    monkeypatch.setenv("DATABASE_URL_DIRECT", direct_url)
+
+    try:
+        db_pg = PgDialectSessionProxy(real_db, pooled_url)
+
+        # 1. Direct lock acquisition uses non-pooled direct URL in AUTOCOMMIT mode even when worker session is pooled
+        ok1, owner1, err1 = cw.acquire_pipeline_lock(db_pg, "stage12_lock", ttl_minutes=10)
+        assert ok1 is True and err1 is None
+        h1 = cw.get_active_advisory_handle("stage12_lock", owner1)
+        assert h1 is not None
+        assert h1.mode == "direct_session_lock"
+        assert h1.engine is not None and "-pooler." not in h1.engine.url
+        assert h1.connection is not None and h1.connection.isolation_level == "AUTOCOMMIT"
+        assert pg_lock_state["held_by"] == 1
+
+        # 2. Concurrent worker is rejected immediately and its dedicated direct connection/engine are closed & disposed
+        ok2, _, err2 = cw.acquire_pipeline_lock(db_pg, "stage12_lock", ttl_minutes=10)
+        assert ok2 is False and "advisory lock" in (err2 or "").lower()
+        eng2, conn2 = pg_lock_state["connections"][1]
+        assert conn2.closed is True and eng2.disposed is True
+
+        # 3. Mid-run direct connection drop is detected by heartbeat_pipeline_lock and cleanly recovered
+        eng1, conn1 = pg_lock_state["connections"][0]
+        conn1.fail_ping = True
+        assert cw.heartbeat_pipeline_lock(db_pg, "stage12_lock", owner1, ttl_minutes=10) is True
+        assert conn1.closed is True and eng1.disposed is True
+        h_rec = cw.get_active_advisory_handle("stage12_lock", owner1)
+        assert h_rec is not None and h_rec.connection is not None and h_rec.connection.cid == 3
+        assert pg_lock_state["held_by"] == 3
+
+        # 4. If connection drops AND another worker grabs advisory lock, heartbeat returns False (safe abort)
+        h_rec.connection.fail_ping = True
+        pg_lock_state["held_by"] = 999  # foreign worker holds lock
+        assert cw.heartbeat_pipeline_lock(db_pg, "stage12_lock", owner1, ttl_minutes=10) is False
+        assert cw.get_active_advisory_handle("stage12_lock", owner1) is None
+        pg_lock_state["held_by"] = None
+
+        # 5. Release after completion cleans DB lease AND unlocks/closes/disposes direct connection
+        cw.release_pipeline_lock(db_pg, "stage12_lock", owner1)
+        assert real_db.query(PipelineLock).filter_by(lock_name="stage12_lock").first() is None
+
+        # Re-acquire & verify clean normal unlock + dispose
+        ok_n, owner_n, _ = cw.acquire_pipeline_lock(db_pg, "stage12_lock", ttl_minutes=10)
+        assert ok_n is True
+        h_n = cw.get_active_advisory_handle("stage12_lock", owner_n)
+        eng_n, conn_n = h_n.engine, h_n.connection
+        cw.release_pipeline_lock(db_pg, "stage12_lock", owner_n)
+        assert conn_n.unlock_called is True and conn_n.closed is True and eng_n.disposed is True
+        assert pg_lock_state["held_by"] is None
+
+        # 6. Expired lease recovery works seamlessly with direct advisory locking
+        past = dt.datetime.now(dt.timezone.utc).replace(tzinfo=None) - dt.timedelta(minutes=45)
+        real_db.add(PipelineLock(lock_name="stage12_lock", owner_id="crashed:1", acquired_at=past, heartbeat_at=past, expires_at=past))
+        real_db.add(PipelineRun(run_id="crashed_run_1", job_name="stage12_lock", trigger_source="cron", status="RUNNING", started_at=past))
+        real_db.commit()
+        ok_exp, owner_exp, err_exp = cw.acquire_pipeline_lock(db_pg, "stage12_lock", ttl_minutes=10)
+        assert ok_exp is True and err_exp is None
+        assert cw.recover_interrupted_runs(db_pg, job_name="stage12_lock") == 1
+        assert real_db.query(PipelineRun).filter_by(run_id="crashed_run_1").first().status == "INTERRUPTED"
+        cw.release_pipeline_lock(db_pg, "stage12_lock", owner_exp)
+
+        # 7. PgBouncer-only fallback (no direct URL): NEVER runs session pg_try_advisory_lock; uses pg_try_advisory_xact_lock
+        monkeypatch.delenv("DATABASE_URL_DIRECT", raising=False)
+        monkeypatch.delenv("DATABASE_URL_UNPOOLED", raising=False)
+        monkeypatch.delenv("POSTGRES_URL_NON_POOLING", raising=False)
+        monkeypatch.delenv("POSTGRES_URL", raising=False)
+        ok_pb, owner_pb, err_pb = cw.acquire_pipeline_lock(db_pg, "stage12_pgb", ttl_minutes=10)
+        assert ok_pb is True and err_pb is None
+        assert pg_lock_state["xact_locks"] >= 1
+        h_pb = cw.get_active_advisory_handle("stage12_pgb", owner_pb)
+        assert h_pb is not None and h_pb.mode == "pgbouncer_xact_lock_plus_lease"
+        cw.release_pipeline_lock(db_pg, "stage12_pgb", owner_pb)
+
+        # 8. Lock release & cleanup on runtime exception AND cancellation (KeyboardInterrupt) in run_cloud_sync_pipeline
+        import backend.app.services.market_data as md
+
+        monkeypatch.setenv("DATABASE_URL_DIRECT", direct_url)
+        monkeypatch.setattr(cw, "ensure_phase7_schema", lambda *a, **kw: None)
+
+        def _boom(*a, **kw):
+            raise RuntimeError("Simulated sync crash")
+
+        monkeypatch.setattr(md, "sync_psx_daily_and_pucars", _boom)
+        res_err = cw.run_cloud_sync_pipeline(
+            trigger_source="test_exception",
+            session_factory=lambda: PgDialectSessionProxy(Sess(), pooled_url),
+        )
+        assert res_err["run_status"] == "FAILED"
+        assert pg_lock_state["held_by"] is None
+        assert len(cw._ACTIVE_ADVISORY_HANDLES) == 0
+        assert real_db.query(PipelineLock).filter_by(lock_name=cw.DEFAULT_LOCK_NAME).first() is None
+
+        def _cancel(*a, **kw):
+            raise KeyboardInterrupt("Simulated SIGTERM/SIGINT cancellation")
+
+        monkeypatch.setattr(md, "sync_psx_daily_and_pucars", _cancel)
+        with pytest.raises(KeyboardInterrupt):
+            cw.run_cloud_sync_pipeline(
+                trigger_source="test_cancel",
+                session_factory=lambda: PgDialectSessionProxy(Sess(), pooled_url),
+            )
+        assert pg_lock_state["held_by"] is None
+        assert len(cw._ACTIVE_ADVISORY_HANDLES) == 0
+        assert real_db.query(PipelineLock).filter_by(lock_name=cw.DEFAULT_LOCK_NAME).first() is None
+        cancel_run = real_db.query(PipelineRun).filter_by(trigger_source="test_cancel").first()
+        assert cancel_run is not None and cancel_run.status == "INTERRUPTED"
+
+        # 9. Zero credentials, passwords, or Neon hostnames ever appear in worker logs
+        all_logs = "\n".join(rec.getMessage() for rec in caplog.records)
+        for secret_frag in ("VerySecretPass123", "neondb_owner", "ep-test", "neon.tech"):
+            assert secret_frag not in all_logs
+    finally:
+        cw._ACTIVE_ADVISORY_HANDLES.clear()
+        real_db.close()
+        eng.dispose()
+
+
+def test_stage12_1_dual_source_quote_validation_semantics(monkeypatch):
+    """Stage 12.1: Verify fresh-day inserts, deterministic 30/30 same-day agreement, and genuine >2% mismatch detection."""
+    import datetime as dt
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import sessionmaker
+    from backend.app.core import Base, Company, MarketObservation, Sector
+    import backend.app.services.market_data as md
+
+    eng = create_engine("sqlite:///:memory:", connect_args={"check_same_thread": False})
+    Base.metadata.create_all(eng)
+    Sess = sessionmaker(bind=eng)
+    db = Sess()
+
+    try:
+        sec = Sector(code="CEMENT", name="Cement")
+        db.add(sec)
+        db.flush()
+        tickers = [f"T{i:02d}" for i in range(1, 31)]
+        for i, t in enumerate(tickers, 1):
+            c = Company(
+                ticker=t,
+                name=f"Company {t}",
+                sector_id=sec.id,
+                sector_name="Cement",
+                shares_outstanding=100_000_000.0,
+                latest_price_pkr=100.0 + i,
+                latest_price_date=dt.date(2026, 12, 14),
+                is_active_kmi30=True,
+            )
+            db.add(c)
+            db.flush()
+            db.add(
+                MarketObservation(
+                    company_id=c.id,
+                    observation_date=dt.date(2026, 12, 14),
+                    close_price_pkr=100.0 + i,
+                    adjusted_close_pkr=100.0 + i,
+                    shares_outstanding=100_000_000.0,
+                    market_cap_pkr=(100.0 + i) * 100_000_000.0,
+                    source="PSX Data Portal",
+                )
+            )
+        db.commit()
+
+        class _FakeResp:
+            status_code = 200
+            text = "x" * 1500
+
+        import requests
+        quote_map = {t: 101.0 + i for i, t in enumerate(tickers, 1)}
+        monkeypatch.setattr(requests, "get", lambda *a, **kw: _FakeResp())
+        monkeypatch.setattr(
+            md,
+            "parse_psx_company_page",
+            lambda html, ticker: {
+                "close_price_pkr": quote_map[ticker],
+                "quote_date": "2026-12-15",
+                "open_price_pkr": quote_map[ticker],
+                "high_price_pkr": quote_map[ticker],
+                "low_price_pkr": quote_map[ticker],
+                "volume": 50000,
+                "announcements": [],
+            },
+        )
+
+        # Scenario 1: Fresh trading day — all 30 inserted cleanly, 0 duplicates, 0 dual-source mismatches
+        cp1 = md.sync_psx_daily_and_pucars(tickers=tickers, polite_delay_sec=0, db_session=db)
+        s1 = cp1["summary"]
+        assert cp1["run_status"] == "SUCCESS"
+        assert s1["tickers_succeeded"] == 30
+        assert s1["new_prices_inserted"] == 30
+        assert s1["duplicates_prevented"] == 0
+        assert s1["dual_source_checked"] == 0
+        assert s1["dual_source_matches_within_2pct"] == 0
+        assert s1["dual_source_mismatches"] == 0
+        assert not any(a["code"] == "DUAL_SOURCE_PRICE_DISCREPANCY" for a in cp1["alerts"])
+
+        # Scenario 2: Same-day re-sync with prices within 2% -> exact 30/30 dual-source agreement
+        quote_map["T01"] = quote_map["T01"] * 1.005  # +0.5% within 2% tolerance
+        cp2 = md.sync_psx_daily_and_pucars(tickers=tickers, polite_delay_sec=0, db_session=db)
+        s2 = cp2["summary"]
+        assert s2["new_prices_inserted"] == 0
+        assert s2["duplicates_prevented"] == 30
+        assert s2["dual_source_checked"] == 30
+        assert s2["dual_source_matches_within_2pct"] == 30
+        assert s2["dual_source_mismatches"] == 0
+        assert not any(a["code"] == "DUAL_SOURCE_PRICE_DISCREPANCY" for a in cp2["alerts"])
+
+        # Scenario 3: Genuine >2% quote discrepancy on T01 MUST fail dual-source agreement & emit alert
+        quote_map["T01"] = (101.0 + 1) * 1.15  # +15% mismatch > 2% tolerance
+        cp3 = md.sync_psx_daily_and_pucars(tickers=tickers, polite_delay_sec=0, db_session=db)
+        s3 = cp3["summary"]
+        assert s3["duplicates_prevented"] == 30
+        assert s3["dual_source_checked"] == 30
+        assert s3["dual_source_matches_within_2pct"] == 29
+        assert s3["dual_source_mismatches"] == 1
+        disc_alerts = [a for a in cp3["alerts"] if a["code"] == "DUAL_SOURCE_PRICE_DISCREPANCY"]
+        assert len(disc_alerts) == 1 and disc_alerts[0]["ticker"] == "T01"
+    finally:
+        from backend.app.core import invalidate_artifact_cache
+        invalidate_artifact_cache()
+        db.close()
+        eng.dispose()
+
 

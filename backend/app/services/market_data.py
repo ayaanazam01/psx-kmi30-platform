@@ -950,7 +950,9 @@ def sync_psx_daily_and_pucars(
         failed_tickers: List[str] = []
         new_prices_inserted = 0
         duplicates_prevented = 0
+        dual_source_checked = 0
         dual_source_matches = 0
+        dual_source_mismatches = 0
 
         for idx, comp in enumerate(companies):
             t = comp.ticker
@@ -1003,10 +1005,12 @@ def sync_psx_daily_and_pucars(
                     duplicates_prevented += 1
                     price_action = "DUPLICATE_PREVENTED_VERIFIED"
                     if existing_same_day.close_price_pkr and existing_same_day.close_price_pkr > 0:
+                        dual_source_checked += 1
                         price_diff_pct = round(abs(q_px / existing_same_day.close_price_pkr - 1.0), 5)
                         if price_diff_pct <= 0.02:
                             dual_source_matches += 1
                         else:
+                            dual_source_mismatches += 1
                             alerts.append({
                                 "severity": "WARNING",
                                 "code": "DUAL_SOURCE_PRICE_DISCREPANCY",
@@ -1159,7 +1163,9 @@ def sync_psx_daily_and_pucars(
                 "failed_tickers": failed_tickers,
                 "new_prices_inserted": new_prices_inserted,
                 "duplicates_prevented": duplicates_prevented,
+                "dual_source_checked": dual_source_checked,
                 "dual_source_matches_within_2pct": dual_source_matches,
+                "dual_source_mismatches": dual_source_mismatches,
                 "latest_db_price_date": max_db_price_date.isoformat() if max_db_price_date else None,
                 "price_lag_calendar_days": price_lag_days,
                 "new_filings_pending_count": len(new_filings_pending),

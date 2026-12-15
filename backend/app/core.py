@@ -58,16 +58,21 @@ class Settings(BaseSettings):
     DATABASE_URL_DIRECT: Optional[str] = None
     ALLOW_LEGACY_SQLITE_PRODUCTION: bool = False
 
-    # CORS (strictly scoped to local dev and psx-kmi30 Vercel deployments; no wildcard *.vercel.app)
+    # Explicit, controlled CORS origin allowlist (no wildcard or broad *.vercel.app regex).
+    # Covers local dev, canonical Production SPA, deliberate legacy Production alias,
+    # and configured Staging Preview SPA. Extra explicit origins may be supplied via
+    # comma-separated CORS_ALLOWED_ORIGINS environment variable.
     BACKEND_CORS_ORIGINS: List[str] = [
         "http://localhost:5173",
         "http://127.0.0.1:5173",
         "http://localhost:3000",
         "http://127.0.0.1:3000",
         "https://psx-kmi30.vercel.app",
-        "https://psx-kmi30-api.vercel.app",
+        "https://undervalued-stock-prediction.vercel.app",
+        "https://psx-kmi30-1esit4xyv-ranaayaanazam2005-1245.vercel.app",
     ]
-    BACKEND_CORS_ORIGIN_REGEX: Optional[str] = r"^https://psx-kmi30(?:-[a-z0-9-]+)?\.vercel\.app$"
+    CORS_ALLOWED_ORIGINS: Optional[str] = None
+    BACKEND_CORS_ORIGIN_REGEX: Optional[str] = None
 
     # Serverless-safe sliding-window API rate limits (per client IP per 60s window)
     RATE_LIMIT_ENABLED: bool = True
@@ -97,6 +102,35 @@ class Settings(BaseSettings):
 settings = Settings()
 
 
+def get_allowed_cors_origins() -> List[str]:
+    """
+    Build explicit, deduplicated CORS origin allowlist without regex wildcards.
+    Merges static defaults with optional comma-separated CORS_ALLOWED_ORIGINS env var,
+    rejecting wildcards ('*') and non-HTTP(S) schemes.
+    """
+    origins: List[str] = []
+    seen: set[str] = set()
+    raw_items: List[str] = list(settings.BACKEND_CORS_ORIGINS)
+    extra_env = (os.environ.get("CORS_ALLOWED_ORIGINS") or settings.CORS_ALLOWED_ORIGINS or "").strip()
+    if extra_env:
+        raw_items.extend(extra_env.split(","))
+
+    for item in raw_items:
+        candidate = item.strip().rstrip("/")
+        if not candidate or "*" in candidate:
+            continue
+        sp = urlsplit(candidate)
+        if sp.scheme not in ("http", "https") or not sp.netloc or sp.path not in ("", "/"):
+            continue
+        if sp.scheme == "http" and (sp.hostname or "").lower() not in ("localhost", "127.0.0.1"):
+            continue
+        norm = f"{sp.scheme}://{sp.netloc}"
+        if norm not in seen:
+            seen.add(norm)
+            origins.append(norm)
+    return origins
+
+
 # ---------------------------------------------------------------------------
 # Database Engine, Dual SQLite/PostgreSQL Compatibility & Serverless Pooling
 # ---------------------------------------------------------------------------
@@ -118,7 +152,7 @@ def is_pooled_postgres_url(url: str) -> bool:
 
 
 def mask_database_url(url: str) -> str:
-    """Return a log-safe masked database URL (never leaks credentials, host secrets, or query tokens)."""
+    """Return a strictly redacted database URL (never exposes hostname, username, password, port, or query params)."""
     raw = (url or "").strip()
     if not raw:
         return "unconfigured"
@@ -126,10 +160,10 @@ def mask_database_url(url: str) -> str:
         return "sqlite:///***"
     try:
         sp = urlsplit(raw)
-        host = sp.hostname or "postgres"
-        port = f":{sp.port}" if sp.port else ""
-        db_name = sp.path.lstrip("/") or "db"
-        return f"{sp.scheme}://***@{host}{port}/{db_name}"
+        host = (sp.hostname or "").lower()
+        if host in ("localhost", "127.0.0.1", "::1"):
+            return f"{sp.scheme}://***@localhost"
+        return f"{sp.scheme}://***@<redacted>"
     except Exception:
         return raw.split("://")[0] + "://***"
 
