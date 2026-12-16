@@ -1,8 +1,24 @@
+# Strict Vercel Serverless Build Hygiene (Stage 12.2)
+# Production & Preview Vercel APIs read exclusively from Neon PostgreSQL (never local SQLite).
+
+# Local SQLite databases, WAL/SHM sidecars, and database dumps/backups
+data/psx_kmi30.db
+data/*.db
+**/*.db
+**/*.sqlite
+**/*.sqlite3
+**/*.db-wal
+**/*.db-shm
+**/*.dump
+**/*.dump.enc
+**/*.bak
+**/*.tar
+**/*.tar.gz
+**/*.zip
+
+# Local datasets, PDF filings, backups, temp extraction caches, and generated artifacts
 FINANCIAL DATASET
 FINANCIAL DATASET/**
-data/raw/metadata/*.html
-data/golden_set/blind_golden_benchmark.json
-data/golden_set/independent_frozen_*.json
 Reports
 Reports/**
 Reports_Quarterly
@@ -10,6 +26,33 @@ Reports_Quarterly/**
 Reports_Staging
 Reports_Staging/**
 psx_kmi30_2018plus*
+data/backups
+data/backups/**
+data/inbox
+data/inbox/**
+data/extracted
+data/extracted/**
+data/normalized
+data/normalized/**
+data/exports
+data/exports/**
+data/quarantine
+data/quarantine/**
+data/staged
+data/staged/**
+data/manifests
+data/manifests/**
+data/processed
+data/processed/**
+data/raw/reports
+data/raw/reports/**
+data/raw/metadata/*.html
+data/golden_set/blind_golden_benchmark.json
+data/golden_set/independent_frozen_*.json
+release_artifacts
+release_artifacts/**
+
+# Frontend, docs, offline scripts, tests, VCS, and local virtualenvs
 frontend
 frontend/**
 docs
@@ -36,23 +79,11 @@ node_modules
 .pytest_cache
 .mypy_cache
 .ruff_cache
-data/backups
-data/backups/**
-data/inbox
-data/inbox/**
-data/extracted
-data/extracted/**
-data/normalized
-data/exports
-data/quarantine
-data/quarantine/**
-data/staged
-release_artifacts
-release_artifacts/**
-data/raw/reports
-**/*.db-wal
-**/*.db-shm
-**/*.zip
+
+# Audit reports & local environment/container files (keep README.md for pyproject metadata)
+STAGE*.md
+*_REPORT.md
+PROGRESS.md
 .env
 .env.*
 requirements.txt

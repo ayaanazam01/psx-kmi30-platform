@@ -131,6 +131,18 @@ def get_allowed_cors_origins() -> List[str]:
     return origins
 
 
+def get_cors_origin_regex() -> Optional[str]:
+    """
+    Production strictly uses explicit allowlist only (returns None).
+    In Vercel Preview (`ENVIRONMENT=preview`) ONLY, allows own-team Preview SPA deployments
+    strictly scoped to team slug `ranaayaanazam2005-1245` and exact 9-char deployment hash
+    (blocks all third-party Vercel apps such as `psx-kmi30-evil.vercel.app`).
+    """
+    if (os.environ.get("VERCEL_ENV") or settings.ENVIRONMENT or "").strip().lower() == "preview":
+        return r"^https://psx-kmi30-[a-z0-9]{9}-ranaayaanazam2005-1245\.vercel\.app$"
+    return None
+
+
 # ---------------------------------------------------------------------------
 # Database Engine, Dual SQLite/PostgreSQL Compatibility & Serverless Pooling
 # ---------------------------------------------------------------------------

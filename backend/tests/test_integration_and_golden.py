@@ -1440,7 +1440,7 @@ def test_stage11_operational_closure_filings_ttm_csp_and_scheduler():
     assert hdr_map["X-Frame-Options"] == "DENY"
 
     gha = (ROOT_DIR / ".github" / "workflows" / "daily_psx_sync.yml").read_text(encoding="utf-8")
-    assert "cron: '30 11 * * 1-5'" in gha
+    assert "cron: '37 11 * * 1-5'" in gha
     assert "--mode cloud-sync" in gha
     assert "pyproject.toml" in gha
 
@@ -2006,5 +2006,146 @@ def test_stage12_1_dual_source_quote_validation_semantics(monkeypatch):
         invalidate_artifact_cache()
         db.close()
         eng.dispose()
+
+
+def test_stage12_2_encrypted_backup_retention_and_tamper_guards(tmp_path, monkeypatch):
+    """Stage 12.2: Verify AES-256-GCM encryption/decryption, tamper & wrong-key rejection, >=30d retention pruning, and honest S3 config guard."""
+    import base64
+    import datetime as dt
+    import json
+    import secrets
+    import scripts.pg_backup_ops as bk
+
+    key = base64.b64encode(secrets.token_bytes(32)).decode("ascii")
+    wrong_key = base64.b64encode(secrets.token_bytes(32)).decode("ascii")
+
+    src = tmp_path / "sample.dump"
+    src.write_bytes(b"PGDMP_SYNTHETIC_CUSTOM_ARCHIVE_" * 500)
+    enc = tmp_path / "sample.dump.enc"
+    dec = tmp_path / "restored.dump"
+
+    meta = bk.encrypt_file_aes256_gcm(src, enc, key)
+    assert meta["encryption_algorithm"] == "AES-256-GCM"
+    assert meta["ciphertext_bytes"] > meta["plaintext_bytes"]
+    assert src.read_bytes() != enc.read_bytes()
+
+    dec_meta = bk.decrypt_file_aes256_gcm(
+        enc,
+        dec,
+        key,
+        expected_ciphertext_sha256=meta["ciphertext_sha256"],
+        expected_plaintext_sha256=meta["plaintext_sha256"],
+    )
+    assert dec.read_bytes() == src.read_bytes()
+    assert dec_meta["plaintext_sha256"] == meta["plaintext_sha256"]
+
+    # Tampered ciphertext & wrong key MUST fail
+    tampered = tmp_path / "tampered.dump.enc"
+    b = bytearray(enc.read_bytes())
+    b[-1] ^= 0xFF
+    tampered.write_bytes(bytes(b))
+    with pytest.raises(Exception):
+        bk.decrypt_file_aes256_gcm(tampered, tmp_path / "bad1.dump", key)
+    with pytest.raises(Exception):
+        bk.decrypt_file_aes256_gcm(enc, tmp_path / "bad2.dump", wrong_key)
+
+    # Vault storage & >=30-day minimum retention pruning
+    vault = bk.LocalEncryptedVaultStorage(tmp_path / "vault")
+    now = dt.datetime.now(dt.timezone.utc)
+    man_fresh = tmp_path / "fresh.manifest.json"
+    man_fresh.write_text(json.dumps({"backup_id": "bak_fresh", "created_at_utc": now.isoformat()}), encoding="utf-8")
+    vault.put_backup("bak_fresh", enc, man_fresh)
+
+    man_old = tmp_path / "old.manifest.json"
+    man_old.write_text(json.dumps({"backup_id": "bak_old", "created_at_utc": (now - dt.timedelta(days=35)).isoformat()}), encoding="utf-8")
+    vault.put_backup("bak_old", enc, man_old)
+
+    man_20d = tmp_path / "d20.manifest.json"
+    man_20d.write_text(json.dumps({"backup_id": "bak_20d", "created_at_utc": (now - dt.timedelta(days=20)).isoformat()}), encoding="utf-8")
+    vault.put_backup("bak_20d", enc, man_20d)
+
+    # Even if caller passes 7 days, MIN_RETENTION_DAYS (30) protects 20-day-old backup while pruning 35-day-old
+    pruned = vault.prune_older_than(7)
+    assert pruned == ["bak_old"]
+    remaining_ids = {m["backup_id"] for m in vault.list_backups()}
+    assert remaining_ids == {"bak_fresh", "bak_20d"}
+
+    # Unconfigured S3 returns None cleanly (never fakes remote upload)
+    for k in ("BACKUP_S3_BUCKET", "BACKUP_S3_ENDPOINT_URL", "BACKUP_S3_ACCESS_KEY_ID", "BACKUP_S3_SECRET_ACCESS_KEY"):
+        monkeypatch.delenv(k, raising=False)
+    assert bk.S3CompatiblePrivateStorage.from_env() is None
+
+
+def test_stage12_2_health_heartbeat_calendar_holidays_and_failure_modes(monkeypatch):
+    """Stage 12.2: Verify dead-man's-switch state classification, weekend/holiday suppression, and honest notification reporting."""
+    import datetime as dt
+    import scripts.health_heartbeat as hh
+
+    # 1. Healthy trading day post-close (Tue 2026-12-15 19:00 PKT = 14:00 UTC)
+    tue_post = dt.datetime(2026, 12, 15, 14, 0, tzinfo=dt.timezone.utc)
+    ok_snap = {
+        "database": "healthy",
+        "db_integrity": "ok",
+        "newest_price_date": "2026-12-15",
+        "data_freshness": {"latest_price_date": "2026-12-15", "last_run_status": "SUCCESS", "consecutive_failures": 0},
+        "live_monitor": {"run_status": "SUCCESS", "tickers_failed": 0},
+    }
+    r_ok = hh.evaluate_health_snapshot(ok_snap, http_status=200, now_utc=tue_post)
+    assert r_ok["state"] == "OK" and r_ok["actionable"] is False
+
+    # 2. Weekend (Sat 2026-12-19) & Pakistan public holiday (Fri 2026-12-25 Quaid-e-Azam Day) produce ZERO false alerts
+    sat_snap = {**ok_snap, "newest_price_date": "2026-12-18", "data_freshness": {"latest_price_date": "2026-12-18", "last_run_status": "SUCCESS", "consecutive_failures": 0}}
+    r_sat = hh.evaluate_health_snapshot(sat_snap, http_status=200, now_utc=dt.datetime(2026, 12, 19, 14, 0, tzinfo=dt.timezone.utc))
+    assert r_sat["state"] == "WEEKEND_OR_HOLIDAY_OK" and r_sat["actionable"] is False
+
+    hol_snap = {**ok_snap, "newest_price_date": "2026-12-24", "data_freshness": {"latest_price_date": "2026-12-24", "last_run_status": "SUCCESS", "consecutive_failures": 0}}
+    r_hol = hh.evaluate_health_snapshot(hol_snap, http_status=200, now_utc=dt.datetime(2026, 12, 25, 14, 0, tzinfo=dt.timezone.utc))
+    assert r_hol["state"] == "WEEKEND_OR_HOLIDAY_OK" and r_hol["actionable"] is False
+
+    # 3. Database outage (HTTP 503 / unhealthy) -> CRITICAL DATABASE_OUTAGE
+    r_db = hh.evaluate_health_snapshot({"database": "unhealthy", "db_integrity": "error"}, http_status=503, now_utc=tue_post)
+    assert r_db["state"] == "DATABASE_OUTAGE" and r_db["severity"] == "CRITICAL" and r_db["actionable"] is True
+
+    # 4. Sync failure -> ERROR SYNC_FAILURE
+    fail_snap = {**ok_snap, "data_freshness": {"latest_price_date": "2026-12-15", "last_run_status": "FAILED", "consecutive_failures": 1}}
+    r_fail = hh.evaluate_health_snapshot(fail_snap, http_status=200, now_utc=tue_post)
+    assert r_fail["state"] == "SYNC_FAILURE" and r_fail["severity"] == "ERROR" and r_fail["actionable"] is True
+
+    # 5. Delayed/dropped scheduled run (Tue 19:00 PKT, DB healthy, but price still Mon 2026-12-14) -> SCHEDULE_DELAYED_OR_MISSED
+    stale_snap = {**ok_snap, "newest_price_date": "2026-12-14", "data_freshness": {"latest_price_date": "2026-12-14", "last_run_status": "SUCCESS", "consecutive_failures": 0}}
+    r_delay = hh.evaluate_health_snapshot(stale_snap, http_status=200, now_utc=tue_post)
+    assert r_delay["state"] == "SCHEDULE_DELAYED_OR_MISSED" and r_delay["actionable"] is True
+
+    # 6. Unconfigured external notifications report honestly (never fabricate delivery)
+    monkeypatch.delenv("HEARTBEAT_WEBHOOK_URL", raising=False)
+    monkeypatch.delenv("HEALTHCHECKS_PING_URL", raising=False)
+    notif = hh.dispatch_external_notifications(r_delay)
+    assert notif["external_notification_sent"] is False
+    assert notif["webhook_configured"] is False and notif["healthchecks_configured"] is False
+
+
+def test_stage12_2_vercelignore_hygiene_and_workflow_sha_pinning():
+    """Stage 12.2: Verify .vercelignore excludes SQLite/backups/processed artifacts and all GitHub workflows pin 40-char SHAs."""
+    import re
+    from backend.app.core import ROOT_DIR
+
+    vi = (ROOT_DIR / ".vercelignore").read_text(encoding="utf-8")
+    for req in ("data/psx_kmi30.db", "**/*.db-wal", "**/*.db-shm", "data/backups/**", "data/extracted/**", "data/processed/**", "FINANCIAL DATASET/**"):
+        assert req in vi, f"Missing .vercelignore exclusion: {req}"
+
+    wf_dir = ROOT_DIR / ".github" / "workflows"
+    wf_files = sorted(wf_dir.glob("*.yml"))
+    assert {f.name for f in wf_files} >= {"daily_psx_sync.yml", "pg_encrypted_backup.yml", "health_heartbeat.yml"}
+    uses_re = re.compile(r"^\s*uses:\s*([^\s#]+)", re.MULTILINE)
+    sha40_re = re.compile(r"@[0-9a-f]{40}$")
+    for wf in wf_files:
+        txt = wf.read_text(encoding="utf-8")
+        assert "permissions:\n  contents: read" in txt, f"Minimal permissions missing in {wf.name}"
+        assert "upload-artifact" not in txt, f"Public artifact upload forbidden in {wf.name}"
+        uses = uses_re.findall(txt)
+        assert len(uses) >= 2
+        for u in uses:
+            assert sha40_re.search(u), f"Action not pinned to immutable 40-char commit SHA in {wf.name}: {u}"
+
 
 

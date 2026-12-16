@@ -3,8 +3,8 @@ name: PSX Cloud PostgreSQL Sync & Research Refresh Worker
 # Automated post-close PSX price sync, PUCARS filing monitor, and Neon PostgreSQL analytics refresh
 on:
   schedule:
-    # Runs Monday-Friday at 11:30 UTC (16:30 PKT - 1 hour after PSX 15:30 PKT close)
-    - cron: '30 11 * * 1-5'
+    # Runs Monday-Friday at 11:37 UTC (16:37 PKT - off-minute slot to reduce GitHub :00/:30 cron queue spikes)
+    - cron: '37 11 * * 1-5'
   workflow_dispatch:
     inputs:
       dry_run:
@@ -39,10 +39,10 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - name: Set up Python 3.12
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
           python-version: '3.12'
           cache: 'pip'
@@ -63,14 +63,14 @@ jobs:
           import hashlib, os, sys
           from pathlib import Path
           from sqlalchemy import create_engine, text
-          from backend.app.core import get_direct_database_url, is_postgres_url, mask_database_url
+          from backend.app.core import get_direct_database_url, is_postgres_url
 
           url = get_direct_database_url()
           if not is_postgres_url(url):
               print("::error::secrets.DATABASE_URL (PostgreSQL) is not configured. Refusing SQLite fallback in cloud worker.")
               sys.exit(1)
 
-          # Verify TLS connectivity without printing secrets
+          # Verify TLS connectivity without printing secrets or hostnames
           eng = create_engine(url, pool_pre_ping=True)
           with eng.connect() as conn:
               ver = conn.execute(text("SHOW server_version")).scalar()
@@ -115,7 +115,7 @@ jobs:
           PYTHONPATH: ${{ github.workspace }}
         run: |
           python - << 'EOF'
-          import json, os, sys
+          import os, sys
           from pathlib import Path
           from backend.app.core import PipelineRun, SessionLocal, load_pipeline_artifact
 

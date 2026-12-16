@@ -24,6 +24,7 @@ from backend.app.core import (
     SessionLocal,
     _db_url,
     get_allowed_cors_origins,
+    get_cors_origin_regex,
     get_db,
     load_pipeline_artifact,
     settings,
@@ -170,11 +171,12 @@ app = FastAPI(
     redoc_url="/redoc",
 )
 
-# CORS (stateless public research API — credentials disabled, explicit allowlist only; no wildcard/broad regex)
+# CORS (stateless public research API — credentials disabled, explicit allowlist in production;
+# own-team Preview deployment pattern enabled strictly when VERCEL_ENV=preview)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=get_allowed_cors_origins(),
-    allow_origin_regex=None,
+    allow_origin_regex=get_cors_origin_regex(),
     allow_credentials=False,
     allow_methods=["GET", "POST", "OPTIONS"],
     allow_headers=["Content-Type", "Accept", "X-Requested-With"],
